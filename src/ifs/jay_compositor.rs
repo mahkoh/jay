@@ -96,7 +96,7 @@ impl JayCompositorGlobal {
 
 impl Global for JayCompositorGlobal {
     fn version(&self) -> u32 {
-        45
+        46
     }
 
     fn required_caps(&self) -> ClientCaps {
