@@ -52,6 +52,13 @@ action when the timeout expires):
 idle.grace-period = { seconds = 0 }
 ```
 
+By default, the screen fades to black over a second when the grace period
+starts. Set `fade-period` to change this duration:
+
+```toml
+idle.fade-period = { seconds = 2 }
+```
+
 ## On-idle action
 
 The `on-idle` field defines what happens when the idle timeout (plus grace
@@ -133,6 +140,13 @@ This means:
 ```shell
 ~$ jay idle set-grace-period 10s
 ~$ jay idle set-grace-period 0s
+```
+
+### Changing the grace period fade
+
+```shell
+~$ jay idle set-fade-period 1s
+~$ jay idle set-fade-period disabled
 ```
 
 ### Duration format

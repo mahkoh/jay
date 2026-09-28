@@ -437,6 +437,10 @@ Interval
 Grace period
 : Minutes and seconds of the warning phase (screen goes black but is not yet locked)
 
+Fade period
+: Seconds and milliseconds during which the screen fades to black in the grace
+  period.
+
 Inhibitors
 : Collapsible list showing which applications are currently preventing idle (e.g. video players), with a count in the header
 

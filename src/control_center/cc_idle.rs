@@ -6,6 +6,8 @@ use egui::CollapsingHeader;
 use egui::DragValue;
 use egui::Ui;
 use egui::Widget;
+use linearize::Linearize;
+use linearize::LinearizeExt;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -28,31 +30,54 @@ impl IdlePane {
 
     pub fn show(&mut self, ui: &mut Ui) {
         grid(ui, "sliders", |ui| {
-            for interval in [true, false] {
-                let label = match interval {
-                    true => "Interval",
-                    false => "Grace period",
+            #[derive(Linearize, PartialEq)]
+            enum Comp {
+                Interval,
+                Grace,
+                Fade,
+            }
+            for comp in Comp::variants() {
+                let label = match comp {
+                    Comp::Interval => "Interval",
+                    Comp::Grace => "Grace period",
+                    Comp::Fade => "Fade period",
                 };
                 let idle = &self.state.idle;
-                let field = match interval {
-                    true => &idle.timeout,
-                    false => &idle.grace_period,
+                let field = match comp {
+                    Comp::Interval => &idle.timeout,
+                    Comp::Grace => &idle.grace_period,
+                    Comp::Fade => &idle.fade_period,
                 };
                 row(ui, label, |ui| {
-                    let secs = field.get() / 1_000_000_000;
+                    let nanos = field.get();
+                    let secs = nanos / 1_000_000_000;
                     let mut minutes = secs / 60;
                     let mut seconds = secs % 60;
+                    let mut milliseconds = nanos % 1_000_000_000 / 1_000_000;
                     let mut changed = false;
                     changed |= DragValue::new(&mut minutes).ui(ui).changed();
                     ui.label("minutes");
                     changed |= DragValue::new(&mut seconds).range(0..=59).ui(ui).changed();
                     ui.label("seconds");
+                    if comp == Comp::Fade {
+                        changed |= DragValue::new(&mut milliseconds)
+                            .range(0..=999)
+                            .ui(ui)
+                            .changed();
+                        ui.label("milliseconds");
+                    }
                     if changed {
-                        let duration =
-                            Duration::from_secs(minutes.saturating_mul(60).saturating_add(seconds));
-                        match interval {
-                            true => idle.set_timeout(&self.state, duration),
-                            false => idle.set_grace_period(&self.state, duration),
+                        let duration = Duration::from_millis(
+                            minutes
+                                .saturating_mul(60)
+                                .saturating_add(seconds)
+                                .saturating_mul(1_000)
+                                .saturating_add(milliseconds),
+                        );
+                        match comp {
+                            Comp::Interval => idle.set_timeout(&self.state, duration),
+                            Comp::Grace => idle.set_grace_period(&self.state, duration),
+                            Comp::Fade => idle.set_fade_period(&self.state, duration),
                         }
                     }
                 });
