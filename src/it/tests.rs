@@ -129,6 +129,7 @@ mod t2026_10_30_mono_move_out;
 mod t2026_10_30_mono_style_config;
 mod t2026_11_09_subsurface_destroy_queued_placement;
 mod t2026_11_09_subsurface_desync_queued_parent;
+mod t2026_11_15_keypad_shortcuts;
 mod t2026_11_27_container_border_offsets;
 mod t2026_12_01_color_manager;
 mod t2026_12_01_color_representation;
