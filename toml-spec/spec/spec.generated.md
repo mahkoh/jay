@@ -4314,6 +4314,14 @@ The table has the following fields:
 
   The value of this field should be a boolean.
 
+- `disable-while-typing` (optional):
+
+  Whether disable-while-typing is enabled for the device.
+  
+  See the libinput documentation for more details.
+
+  The value of this field should be a boolean.
+
 - `click-method` (optional):
 
   Defines how button events are triggered on a clickable touchpad.

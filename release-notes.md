@@ -19,6 +19,28 @@ right into a tabbed container now becomes its first tab, and a window moved left
 or right out of a container nested in a tabbed container now stops at the tabbed
 container, even if the tabbed container has a vertical split.
 
+## Disable While Typing
+
+Touchpads that support the disable-while-typing feature are disabled for a
+short time after a key is pressed on the keyboard. It is enabled by default in
+libinput on supported devices, but previously could not be controlled from Jay.
+
+It can now be configured with the `disable-while-typing` input setting:
+
+```toml
+[[inputs]]
+match.is-pointer = true
+disable-while-typing = false
+```
+
+It can also be changed at runtime with `jay input`:
+
+```shell
+~$ jay input device <id> set-disable-while-typing false
+```
+
+The setting can also be changed ad hoc in the Input pane of the control center.
+
 # 1.15.0 (2026-09-28)
 
 ## Fixes
