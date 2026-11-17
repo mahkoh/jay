@@ -1484,6 +1484,18 @@ This table is a tagged union. The variant is determined by the `type` field. It 
   `hyprland-global-shortcuts-v1` or the `GlobalShortcuts` xdg-desktop-portal
   interface.
   
+  The compositor never activates global shortcuts on its own. They are only
+  activated by this action.
+  
+  When this action is executed by a key-press shortcut, the application
+  receives a `pressed` event immediately and a `released` event when the key is
+  released. This allows push-to-talk style shortcuts. In all other contexts, the
+  application receives a `pressed` event immediately followed by a `released`
+  event.
+  
+  Global shortcuts referenced from `[shortcuts]` are shown in the output of
+  `jay global-shortcuts`.
+  
   - Example 1:
   
     ```toml

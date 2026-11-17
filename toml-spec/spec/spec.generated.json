@@ -1044,7 +1044,7 @@
               ]
             },
             {
-              "description": "Triggers a global shortcut registered by an application via\n`hyprland-global-shortcuts-v1` or the `GlobalShortcuts` xdg-desktop-portal\ninterface.\n\n- Example 1:\n\n  ```toml\n  [shortcuts]\n  logo-m = { type = \"global-shortcut\", app-id = \"obs\", shortcut-id = \"mute\" }\n  ```\n\n- Example 2:\n\n  ```toml\n  [shortcuts]\n  logo-m = \"global-shortcut:obs:mute\"\n  ```\n",
+              "description": "Triggers a global shortcut registered by an application via\n`hyprland-global-shortcuts-v1` or the `GlobalShortcuts` xdg-desktop-portal\ninterface.\n\nThe compositor never activates global shortcuts on its own. They are only\nactivated by this action.\n\nWhen this action is executed by a key-press shortcut, the application\nreceives a `pressed` event immediately and a `released` event when the key is\nreleased. This allows push-to-talk style shortcuts. In all other contexts, the\napplication receives a `pressed` event immediately followed by a `released`\nevent.\n\nGlobal shortcuts referenced from `[shortcuts]` are shown in the output of\n`jay global-shortcuts`.\n\n- Example 1:\n\n  ```toml\n  [shortcuts]\n  logo-m = { type = \"global-shortcut\", app-id = \"obs\", shortcut-id = \"mute\" }\n  ```\n\n- Example 2:\n\n  ```toml\n  [shortcuts]\n  logo-m = \"global-shortcut:obs:mute\"\n  ```\n",
               "type": "object",
               "properties": {
                 "type": {

@@ -23,7 +23,7 @@ pub struct GlobalShortcutsArgs {
 
 #[derive(Subcommand, Debug, Default)]
 pub enum GlobalShortcutsCmd {
-    /// List registered global shortcuts and configured triggers.
+    /// List registered global shortcuts and the trigger hints set by the config.
     #[default]
     Status,
 }
@@ -137,9 +137,10 @@ impl GlobalShortcuts {
                 let trigger = non_empty(&sc.configured_trigger)
                     .map(|t| format!("configured `{t}`"))
                     .or_else(|| {
-                        non_empty(&sc.preferred_trigger).map(|t| format!("preferred `{t}`"))
+                        non_empty(&sc.preferred_trigger)
+                            .map(|t| format!("not configured, app prefers `{t}`"))
                     })
-                    .unwrap_or_else(|| "unbound".to_string());
+                    .unwrap_or_else(|| "not configured".to_string());
                 let action = format_config_action(&sc.app_id, &sc.shortcut_id);
                 if sc.description.is_empty() {
                     println!("  {action} [{trigger}]");

@@ -2,7 +2,6 @@ use crate::it::test_error::TestErrorError;
 use crate::it::test_error::TestResult;
 use crate::it::testrun::TestRun;
 use crate::wire::hyprland_global_shortcut_v1::*;
-use jay_config::keyboard::mods::Modifiers;
 use jay_config::keyboard::mods::SHIFT;
 use jay_config::keyboard::syms::SYM_1;
 use jay_config::keyboard::syms::SYM_KP_5;
@@ -129,15 +128,6 @@ async fn test(run: Rc<TestRun>) -> TestResult {
     client.set_synthetic_event_handler(deafen_id, &deafen_sc);
     run.sync().await;
 
-    run.state.global_shortcuts.set_configured_trigger(
-        "com.discordapp.Discord",
-        "discord-toggle-deafen",
-        Modifiers::NONE,
-        SYM_KP_Decimal,
-        "KP_Decimal",
-    );
-    run.sync().await;
-
     // NumLock OFF: keypad resolves to Level 0 (`KP_Begin` / `KP_Delete`).
     {
         let _kp5 = ds.kb.press(76);
@@ -187,8 +177,10 @@ async fn test(run: Rc<TestRun>) -> TestResult {
             .invoked_shortcuts
             .contains(&(ds.seat.id(), SYM_KP_5.into()))
     );
-    tassert_eq!(mute_sc.pressed_count.get(), 1);
-    tassert_eq!(mute_sc.released_count.get(), 1);
+    // The compositor never matches keys against global shortcuts, not even against
+    // the trigger preferred by the application.
+    tassert_eq!(mute_sc.pressed_count.get(), 0);
+    tassert_eq!(mute_sc.released_count.get(), 0);
 
     run.cfg.invoked_shortcuts.clear();
     {
@@ -201,16 +193,15 @@ async fn test(run: Rc<TestRun>) -> TestResult {
             .invoked_shortcuts
             .contains(&(ds.seat.id(), SYM_KP_Decimal.into()))
     );
-    tassert_eq!(deafen_sc.pressed_count.get(), 1);
-    tassert_eq!(deafen_sc.released_count.get(), 1);
+    tassert_eq!(deafen_sc.pressed_count.get(), 0);
+    tassert_eq!(deafen_sc.released_count.get(), 0);
 
-    // Configured trigger `KP_Decimal` overrides preferred trigger `KP_0`.
     {
         let _kp0 = ds.kb.press(82);
         run.sync().await;
     }
     run.sync().await;
-    tassert_eq!(deafen_sc.pressed_count.get(), 1);
+    tassert_eq!(deafen_sc.pressed_count.get(), 0);
 
     // Shift + KP_5 and Shift + 1 both keep non-NumLock level lookup intact.
     run.cfg.invoked_shortcuts.clear();

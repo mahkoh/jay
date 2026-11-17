@@ -8,6 +8,7 @@ use ahash::AHashSet;
 use derivative::Derivative;
 use jay_config::keyboard::ModifiedKeySym;
 use jay_config::keyboard::mods::Modifiers;
+use jay_config::keyboard::mods::RELEASE;
 use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::hash_map::Entry;
@@ -221,6 +222,21 @@ impl State {
                 s.latch(move || l());
             });
         }
+        if shortcut.keysym.mods.0 & RELEASE.0 == 0 {
+            let persistent = self.persistent.clone();
+            let inner = f;
+            f = Rc::new(move || {
+                struct Reset<'a>(&'a Cell<bool>, bool);
+                impl Drop for Reset<'_> {
+                    fn drop(&mut self) {
+                        self.0.set(self.1);
+                    }
+                }
+                let flag = &persistent.executing_key_press;
+                let _reset = Reset(flag, flag.replace(true));
+                inner();
+            });
+        }
         Some(ConvertedShortcut {
             mask: shortcut.mask,
             repeat: shortcut.repeat,
@@ -297,8 +313,7 @@ fn is_noop_compositor_action(action: &Action) -> bool {
     match action {
         Action::SimpleCommand {
             cmd: SimpleCommand::None,
-        }
-        | Action::GlobalShortcut { .. } => true,
+        } => true,
         Action::Multi { actions } => actions.iter().all(is_noop_compositor_action),
         _ => false,
     }
@@ -311,22 +326,24 @@ mod tests {
     use crate::config::SimpleCommand;
 
     #[test]
-    fn noop_compositor_action_covers_multi_global_shortcuts() {
+    fn global_shortcuts_are_not_noop_actions() {
         let gs = |app: &str, id: &str| Action::GlobalShortcut {
             app_id: app.into(),
             shortcut_id: id.into(),
         };
-        assert!(is_noop_compositor_action(&gs("discord", "mute")));
+        let none = || Action::SimpleCommand {
+            cmd: SimpleCommand::None,
+        };
+        assert!(is_noop_compositor_action(&none()));
         assert!(is_noop_compositor_action(&Action::Multi {
+            actions: vec![none(), none()],
+        }));
+        assert!(!is_noop_compositor_action(&gs("discord", "mute")));
+        assert!(!is_noop_compositor_action(&Action::Multi {
             actions: vec![gs("discord", "mute"), gs("obs", "mic")],
         }));
         assert!(!is_noop_compositor_action(&Action::Multi {
-            actions: vec![
-                gs("discord", "mute"),
-                Action::SimpleCommand {
-                    cmd: SimpleCommand::Quit,
-                },
-            ],
+            actions: vec![none(), gs("obs", "mic")],
         }));
     }
 }

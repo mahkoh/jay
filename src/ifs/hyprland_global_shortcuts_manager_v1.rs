@@ -9,21 +9,8 @@ use crate::wire::HyprlandGlobalShortcutV1Id;
 use crate::wire::HyprlandGlobalShortcutsManagerV1Id;
 use crate::wire::hyprland_global_shortcuts_manager_v1::*;
 use hashbrown::Equivalent;
-use jay_config::keyboard::mods::ALT;
-use jay_config::keyboard::mods::CTRL;
-use jay_config::keyboard::mods::LOCK;
-use jay_config::keyboard::mods::LOGO;
-use jay_config::keyboard::mods::MOD3;
-use jay_config::keyboard::mods::MOD5;
-use jay_config::keyboard::mods::Modifiers;
-use jay_config::keyboard::mods::NUM;
-use jay_config::keyboard::mods::RELEASE;
-use jay_config::keyboard::mods::SHIFT;
-use jay_config::keyboard::syms::KeySym;
 use jay_proc::Global;
 use jay_proc::Object;
-use kbvm::Keysym;
-use kbvm::lookup::Lookup;
 use std::cell::Cell;
 use std::cell::RefCell;
 use std::mem;
@@ -40,99 +27,140 @@ impl Equivalent<(String, String)> for ShortcutKeyRef<'_> {
     }
 }
 
-struct ConfiguredTrigger {
-    mods: Modifiers,
-    sym: KeySym,
-    description: String,
-}
-
 pub struct RegisteredGlobalShortcutInfo {
     pub app_id: String,
     pub shortcut_id: String,
     pub description: String,
     pub preferred_trigger: String,
-    pub configured_trigger: String,
+    pub trigger_hint: String,
 }
 
-pub struct ConfiguredGlobalTriggerInfo {
+pub struct GlobalShortcutHintInfo {
     pub app_id: String,
     pub shortcut_id: String,
     pub trigger: String,
 }
 
+/// Registry of global shortcuts registered by applications.
+///
+/// The compositor never matches key presses against global shortcuts. Shortcuts are
+/// activated exclusively by the configuration via [`Self::trigger`]. The configuration
+/// can additionally attach human-readable trigger hints that are displayed by the
+/// `jay global-shortcuts` CLI.
 #[derive(Default)]
 pub struct GlobalShortcutsRegistry {
     shortcuts: RefCell<BHashMap<(String, String), Rc<HyprlandGlobalShortcutV1>>>,
-    configured_triggers: RefCell<BHashMap<(String, String), ConfiguredTrigger>>,
+    hints: RefCell<BHashMap<(String, String), String>>,
 }
 
 impl GlobalShortcutsRegistry {
-    pub fn set_configured_trigger(
-        &self,
-        app_id: &str,
-        shortcut_id: &str,
-        mods: Modifiers,
-        sym: KeySym,
-        trigger_description: &str,
-    ) {
-        self.configured_triggers.borrow_mut().insert(
-            (app_id.to_string(), shortcut_id.to_string()),
-            ConfiguredTrigger {
-                mods: Modifiers(mods.0 & !RELEASE.0),
-                sym,
-                description: trigger_description.to_string(),
-            },
-        );
+    /// Sends a pressed or released event to the shortcut registered under
+    /// `(app_id, shortcut_id)`.
+    ///
+    /// Events that would not change the pressed state of the shortcut are ignored. That
+    /// is, pressing an already pressed shortcut or releasing a shortcut that is not
+    /// pressed is a no-op. Returns whether an event was sent.
+    pub fn trigger(&self, app_id: &str, shortcut_id: &str, pressed: bool, time_usec: u64) -> bool {
+        let shortcut = self
+            .shortcuts
+            .borrow()
+            .get(&ShortcutKeyRef(app_id, shortcut_id))
+            .cloned();
+        let Some(shortcut) = shortcut else {
+            log::debug!("Global shortcut `{app_id}:{shortcut_id}` is not registered");
+            return false;
+        };
+        if shortcut.pressed.replace(pressed) == pressed {
+            return false;
+        }
+        if pressed {
+            shortcut.send_pressed(time_usec);
+        } else {
+            shortcut.send_released(time_usec);
+        }
+        true
     }
 
-    pub fn clear_configured_triggers(&self) {
-        self.configured_triggers.borrow_mut().clear();
+    /// Releases all currently pressed shortcuts.
+    pub fn release_all(&self, time_usec: u64) {
+        let shortcuts: Vec<_> = self
+            .shortcuts
+            .borrow()
+            .values()
+            .filter(|sc| sc.pressed.get())
+            .cloned()
+            .collect();
+        for shortcut in shortcuts {
+            shortcut.pressed.set(false);
+            shortcut.send_released(time_usec);
+        }
+    }
+
+    /// Sets the trigger hint of a shortcut. An empty hint removes the hint.
+    pub fn set_hint(&self, app_id: &str, shortcut_id: &str, trigger_description: &str) {
+        let hints = &mut *self.hints.borrow_mut();
+        if trigger_description.is_empty() {
+            hints.remove(&ShortcutKeyRef(app_id, shortcut_id));
+        } else {
+            hints.insert(
+                (app_id.to_string(), shortcut_id.to_string()),
+                trigger_description.to_string(),
+            );
+        }
+    }
+
+    pub fn clear_hints(&self) {
+        self.hints.borrow_mut().clear();
+    }
+
+    /// Called when the configuration is unloaded.
+    pub fn config_unloaded(&self, time_usec: u64) {
+        self.release_all(time_usec);
+        self.clear_hints();
     }
 
     pub fn clear(&self) {
         let shortcuts = mem::take(&mut *self.shortcuts.borrow_mut());
-        let configured = mem::take(&mut *self.configured_triggers.borrow_mut());
+        let hints = mem::take(&mut *self.hints.borrow_mut());
         drop(shortcuts);
-        drop(configured);
+        drop(hints);
     }
 
     pub fn snapshot(
         &self,
     ) -> (
         Vec<RegisteredGlobalShortcutInfo>,
-        Vec<ConfiguredGlobalTriggerInfo>,
+        Vec<GlobalShortcutHintInfo>,
     ) {
         let shortcuts = self.shortcuts.borrow();
-        let configured = self.configured_triggers.borrow();
+        let hints = self.hints.borrow();
         let mut registered: Vec<_> = shortcuts
             .values()
             .map(|sc| {
-                let configured_trigger = configured
+                let trigger_hint = hints
                     .get(&ShortcutKeyRef(&sc.app_id, &sc.shortcut_id))
-                    .map(|t| t.description.clone())
+                    .cloned()
                     .unwrap_or_default();
                 RegisteredGlobalShortcutInfo {
                     app_id: sc.app_id.clone(),
                     shortcut_id: sc.shortcut_id.clone(),
                     description: sc.description.clone(),
                     preferred_trigger: sc.preferred_trigger_description.clone(),
-                    configured_trigger,
+                    trigger_hint,
                 }
             })
             .collect();
         registered.sort_by(|a, b| (&a.app_id, &a.shortcut_id).cmp(&(&b.app_id, &b.shortcut_id)));
-        let mut triggers: Vec<_> = configured
+        let mut hints: Vec<_> = hints
             .iter()
-            .map(
-                |((app_id, shortcut_id), trigger)| ConfiguredGlobalTriggerInfo {
-                    app_id: app_id.clone(),
-                    shortcut_id: shortcut_id.clone(),
-                    trigger: trigger.description.clone(),
-                },
-            )
+            .map(|((app_id, shortcut_id), trigger)| GlobalShortcutHintInfo {
+                app_id: app_id.clone(),
+                shortcut_id: shortcut_id.clone(),
+                trigger: trigger.clone(),
+            })
             .collect();
-        triggers.sort_by(|a, b| (&a.app_id, &a.shortcut_id).cmp(&(&b.app_id, &b.shortcut_id)));
-        (registered, triggers)
+        hints.sort_by(|a, b| (&a.app_id, &a.shortcut_id).cmp(&(&b.app_id, &b.shortcut_id)));
+        (registered, hints)
     }
 
     #[expect(clippy::too_many_arguments)]
@@ -152,7 +180,6 @@ impl GlobalShortcutsRegistry {
                 return Err(HyprlandGlobalShortcutsManagerV1Error::AlreadyTaken);
             }
         }
-        let preferred_trigger = parse_trigger_description(trigger_description);
         let shortcut = Rc::new(HyprlandGlobalShortcutV1 {
             id,
             client: client.clone(),
@@ -162,8 +189,7 @@ impl GlobalShortcutsRegistry {
             shortcut_id: shortcut_id.to_string(),
             description: description.to_string(),
             preferred_trigger_description: trigger_description.to_string(),
-            preferred_trigger,
-            pressed_keycode: Cell::new(None),
+            pressed: Cell::new(false),
         });
         track!(client, shortcut);
         client.add_client_obj(&shortcut);
@@ -187,111 +213,6 @@ impl GlobalShortcutsRegistry {
             }
         };
         drop(removed);
-    }
-
-    pub fn handle_key_pressed(
-        &self,
-        time_usec: u64,
-        keycode: u32,
-        mods: Modifiers,
-        keysyms: Lookup<'_>,
-    ) {
-        let shortcuts = self.shortcuts.borrow();
-        if shortcuts.is_empty() {
-            return;
-        }
-        let configured = self.configured_triggers.borrow();
-        for shortcut in shortcuts.values() {
-            if shortcut.pressed_keycode.get().is_some() {
-                continue;
-            }
-            let effective = configured
-                .get(&ShortcutKeyRef(&shortcut.app_id, &shortcut.shortcut_id))
-                .map(|t| (t.mods, t.sym))
-                .or(shortcut.preferred_trigger);
-            let Some((trigger_mods, trigger_sym)) = effective else {
-                continue;
-            };
-            if trigger_mods != mods {
-                continue;
-            }
-            let trigger_lower = Keysym(trigger_sym.0).to_lowercase().0;
-            let matched = keysyms.into_iter().any(|props| {
-                let sym = props.keysym();
-                sym.0 == trigger_sym.0 || sym.to_lowercase().0 == trigger_lower
-            });
-            if matched {
-                shortcut.pressed_keycode.set(Some(keycode));
-                shortcut.send_pressed(time_usec);
-            }
-        }
-    }
-
-    pub fn handle_key_released(&self, time_usec: u64, keycode: u32) {
-        let shortcuts = self.shortcuts.borrow();
-        if shortcuts.is_empty() {
-            return;
-        }
-        for shortcut in shortcuts.values() {
-            if shortcut.pressed_keycode.get() == Some(keycode) {
-                shortcut.pressed_keycode.set(None);
-                shortcut.send_released(time_usec);
-            }
-        }
-    }
-}
-
-pub fn parse_trigger_description(desc: &str) -> Option<(Modifiers, KeySym)> {
-    let desc = desc.trim();
-    if desc.is_empty() {
-        return None;
-    }
-    let mut mods = Modifiers::NONE;
-    let mut sym = None;
-    for part in desc.split(['+', '-']) {
-        let part = part.trim();
-        if part.is_empty() {
-            return None;
-        }
-        if let Some(m) = parse_modifier(part) {
-            mods |= m;
-            continue;
-        }
-        if sym.is_some() {
-            return None;
-        }
-        let parsed = Keysym::from_str(part)
-            .or_else(|| Keysym::from_str(&part.to_ascii_lowercase()))
-            .or_else(|| Keysym::from_str_insensitive(part))?;
-        sym = Some(KeySym(parsed.0));
-    }
-    sym.map(|sym| (mods, sym))
-}
-
-fn parse_modifier(part: &str) -> Option<Modifiers> {
-    if part.eq_ignore_ascii_case("ctrl") || part.eq_ignore_ascii_case("control") {
-        Some(CTRL)
-    } else if part.eq_ignore_ascii_case("shift") {
-        Some(SHIFT)
-    } else if part.eq_ignore_ascii_case("alt") || part.eq_ignore_ascii_case("mod1") {
-        Some(ALT)
-    } else if part.eq_ignore_ascii_case("super")
-        || part.eq_ignore_ascii_case("logo")
-        || part.eq_ignore_ascii_case("meta")
-        || part.eq_ignore_ascii_case("win")
-        || part.eq_ignore_ascii_case("mod4")
-    {
-        Some(LOGO)
-    } else if part.eq_ignore_ascii_case("caps") || part.eq_ignore_ascii_case("lock") {
-        Some(LOCK)
-    } else if part.eq_ignore_ascii_case("num") || part.eq_ignore_ascii_case("mod2") {
-        Some(NUM)
-    } else if part.eq_ignore_ascii_case("mod3") {
-        Some(MOD3)
-    } else if part.eq_ignore_ascii_case("mod5") {
-        Some(MOD5)
-    } else {
-        None
     }
 }
 

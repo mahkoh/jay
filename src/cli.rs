@@ -128,7 +128,7 @@ pub enum Cmd {
     Xwayland(XwaylandArgs),
     /// Inspect/modify the color-management settings.
     ColorManagement(ColorManagementArgs),
-    /// Inspect registered global shortcuts and configured triggers.
+    /// Inspect registered global shortcuts and the trigger hints set by the config.
     GlobalShortcuts(GlobalShortcutsArgs),
     /// Replace the compositor by another process. (Only for development.)
     #[clap(hide = true)]

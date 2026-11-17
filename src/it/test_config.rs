@@ -503,6 +503,36 @@ impl TestConfig {
         })
     }
 
+    pub fn trigger_global_shortcut(
+        &self,
+        app_id: &str,
+        shortcut_id: &str,
+        pressed: bool,
+    ) -> TestResult {
+        self.send(ClientMessage::TriggerGlobalShortcut {
+            app_id,
+            shortcut_id,
+            pressed,
+        })
+    }
+
+    pub fn set_global_shortcut_hint(
+        &self,
+        app_id: &str,
+        shortcut_id: &str,
+        trigger_description: &str,
+    ) -> TestResult {
+        self.send(ClientMessage::SetGlobalShortcutHint {
+            app_id,
+            shortcut_id,
+            trigger_description,
+        })
+    }
+
+    pub fn clear_global_shortcut_hints(&self) -> TestResult {
+        self.send(ClientMessage::ClearGlobalShortcutHints)
+    }
+
     pub fn set_input_device_seat(&self, id: InputDeviceId, seat: SeatId) -> Result<(), TestError> {
         self.send(ClientMessage::SetSeat {
             device: InputDevice(id.raw() as _),

@@ -51,8 +51,7 @@ use error_reporter::Report;
 use indexmap::IndexMap;
 use jay_config::ContainerTarget;
 use jay_config::Workspace;
-use jay_config::bind_global_shortcut;
-use jay_config::clear_global_shortcuts;
+use jay_config::clear_global_shortcut_hints;
 use jay_config::client::Client;
 use jay_config::config;
 use jay_config::config_dir;
@@ -97,6 +96,7 @@ use jay_config::set_default_workspace_capture;
 use jay_config::set_explicit_sync_enabled;
 use jay_config::set_flatten_container;
 use jay_config::set_float_above_fullscreen;
+use jay_config::set_global_shortcut_hint;
 use jay_config::set_idle;
 use jay_config::set_idle_fade_period;
 use jay_config::set_idle_grace_period;
@@ -135,6 +135,7 @@ use jay_config::toggle_show_bar;
 use jay_config::toggle_show_titles;
 use jay_config::toggle_split_reuses_container;
 use jay_config::toggle_visualize_compositing;
+use jay_config::trigger_global_shortcut;
 use jay_config::video::ColorSpace;
 use jay_config::video::Connector;
 use jay_config::video::DrmDevice;
@@ -700,7 +701,29 @@ impl Action {
                     c.container_theme().reset();
                 }
             }),
-            Action::GlobalShortcut { .. } => b.new(|| ()),
+            Action::GlobalShortcut {
+                app_id,
+                shortcut_id,
+            } => {
+                let persistent = state.persistent.clone();
+                let target = Rc::new((app_id, shortcut_id));
+                b.new(move || {
+                    let (app_id, shortcut_id) = &*target;
+                    trigger_global_shortcut(app_id, shortcut_id, true);
+                    if persistent.executing_key_press.get() {
+                        // Keep the shortcut pressed for as long as the key is held.
+                        let target = target.clone();
+                        persistent.seat.latch(move || {
+                            let (app_id, shortcut_id) = &*target;
+                            trigger_global_shortcut(app_id, shortcut_id, false);
+                        });
+                    } else {
+                        // Not invoked by a key press (e.g. by a release bind, a switch
+                        // event, or a timer). There is no key release to wait for.
+                        trigger_global_shortcut(app_id, shortcut_id, false);
+                    }
+                })
+            }
         }
     }
 }
@@ -1456,6 +1479,9 @@ struct PersistentState {
     workspaces_with_initial_outputs: RefCell<AHashSet<Workspace>>,
     triggers: RefCell<Vec<Rc<TomlTrigger>>>,
     counters: RefCell<Vec<Rc<Counter>>>,
+    /// Whether a key-press shortcut is currently being executed. While this is set,
+    /// `Seat::latch` can be used to run an action when the key is released.
+    executing_key_press: Cell<bool>,
 }
 
 async fn watch_config(persistent: Rc<PersistentState>) {
@@ -2132,7 +2158,7 @@ fn collect_global_shortcuts<'a>(action: &'a Action, out: &mut Vec<(&'a str, &'a 
 }
 
 fn apply_global_shortcuts(shortcuts: &[Shortcut]) {
-    clear_global_shortcuts();
+    clear_global_shortcut_hints();
     let mut active: IndexMap<ModifiedKeySym, Vec<(&str, &str)>> = IndexMap::new();
     for sc in shortcuts {
         let mut found = Vec::new();
@@ -2146,7 +2172,7 @@ fn apply_global_shortcuts(shortcuts: &[Shortcut]) {
     for (keysym, targets) in active {
         let desc = format_trigger_description(keysym);
         for (app_id, shortcut_id) in targets {
-            bind_global_shortcut(app_id, shortcut_id, keysym, &desc);
+            set_global_shortcut_hint(app_id, shortcut_id, &desc);
         }
     }
 }
@@ -2249,6 +2275,7 @@ pub fn configure() {
         workspaces_with_initial_outputs: Default::default(),
         triggers: Default::default(),
         counters: Default::default(),
+        executing_key_press: Default::default(),
     });
     {
         let p = persistent.clone();

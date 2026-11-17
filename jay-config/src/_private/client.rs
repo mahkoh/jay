@@ -1115,24 +1115,29 @@ impl ConfigClient {
         self.send(&ClientMessage::SwitchTo { vtnr })
     }
 
-    pub fn bind_global_shortcut(
+    pub fn trigger_global_shortcut(&self, app_id: &str, shortcut_id: &str, pressed: bool) {
+        self.send(&ClientMessage::TriggerGlobalShortcut {
+            app_id,
+            shortcut_id,
+            pressed,
+        })
+    }
+
+    pub fn set_global_shortcut_hint(
         &self,
         app_id: &str,
         shortcut_id: &str,
-        mod_sym: ModifiedKeySym,
         trigger_description: &str,
     ) {
-        self.send(&ClientMessage::BindGlobalShortcut {
+        self.send(&ClientMessage::SetGlobalShortcutHint {
             app_id,
             shortcut_id,
-            mods: mod_sym.mods,
-            sym: mod_sym.sym,
             trigger_description,
         })
     }
 
-    pub fn clear_global_shortcuts(&self) {
-        self.send(&ClientMessage::ClearGlobalShortcuts)
+    pub fn clear_global_shortcut_hints(&self) {
+        self.send(&ClientMessage::ClearGlobalShortcutHints)
     }
 
     pub fn on_new_input_device<F: FnMut(InputDevice) + 'static>(&self, f: F) {

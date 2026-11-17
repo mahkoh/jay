@@ -4,8 +4,6 @@ use crate::object::BreakLoops;
 use crate::object::Version;
 use crate::wire::HyprlandGlobalShortcutV1Id;
 use crate::wire::hyprland_global_shortcut_v1::*;
-use jay_config::keyboard::mods::Modifiers;
-use jay_config::keyboard::syms::KeySym;
 use jay_proc::Object;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -21,8 +19,7 @@ pub struct HyprlandGlobalShortcutV1 {
     pub shortcut_id: String,
     pub description: String,
     pub preferred_trigger_description: String,
-    pub preferred_trigger: Option<(Modifiers, KeySym)>,
-    pub pressed_keycode: Cell<Option<u32>>,
+    pub pressed: Cell<bool>,
 }
 
 impl HyprlandGlobalShortcutV1 {

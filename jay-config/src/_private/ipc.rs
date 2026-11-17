@@ -1183,14 +1183,17 @@ pub enum ClientMessage<'a> {
         device: InputDevice,
         enabled: bool,
     },
-    BindGlobalShortcut {
+    TriggerGlobalShortcut {
         app_id: &'a str,
         shortcut_id: &'a str,
-        mods: Modifiers,
-        sym: KeySym,
+        pressed: bool,
+    },
+    SetGlobalShortcutHint {
+        app_id: &'a str,
+        shortcut_id: &'a str,
         trigger_description: &'a str,
     },
-    ClearGlobalShortcuts,
+    ClearGlobalShortcutHints,
 }
 
 #[derive(Serialize, Deserialize, Debug)]

@@ -23,7 +23,7 @@ impl JayGlobalShortcutsRequestHandler for JayGlobalShortcuts {
     }
 
     fn get(&self, _req: Get, _slf: &Rc<Self>) -> Result<(), Self::Error> {
-        let (shortcuts, configured_triggers) = self.client.state.global_shortcuts.snapshot();
+        let (shortcuts, hints) = self.client.state.global_shortcuts.snapshot();
         for sc in shortcuts {
             self.client.event(Shortcut {
                 self_id: self.id,
@@ -31,15 +31,15 @@ impl JayGlobalShortcutsRequestHandler for JayGlobalShortcuts {
                 shortcut_id: &sc.shortcut_id,
                 description: &sc.description,
                 preferred_trigger: &sc.preferred_trigger,
-                configured_trigger: &sc.configured_trigger,
+                configured_trigger: &sc.trigger_hint,
             });
         }
-        for trigger in configured_triggers {
+        for hint in hints {
             self.client.event(ConfiguredTrigger {
                 self_id: self.id,
-                app_id: &trigger.app_id,
-                shortcut_id: &trigger.shortcut_id,
-                trigger: &trigger.trigger,
+                app_id: &hint.app_id,
+                shortcut_id: &hint.shortcut_id,
+                trigger: &hint.trigger,
             });
         }
         Ok(())
