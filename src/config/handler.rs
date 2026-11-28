@@ -1547,6 +1547,10 @@ impl ConfigProxyHandler {
         self.state.idle.set_grace_period(&self.state, period);
     }
 
+    fn handle_set_idle_fade_period(&self, period: Duration) {
+        self.state.idle.set_fade_period(&self.state, period);
+    }
+
     fn handle_set_explicit_sync_enabled(&self, enabled: bool) {
         self.state.set_explicit_sync_enabled(enabled);
     }
@@ -4119,6 +4123,9 @@ impl ConfigProxyHandler {
                 .wrn("set_x_scaling_mode")?,
             ClientMessage::SetIdleGracePeriod { period } => {
                 self.handle_set_idle_grace_period(period);
+            }
+            ClientMessage::SetIdleFadePeriod { period } => {
+                self.handle_set_idle_fade_period(period);
             }
             ClientMessage::SetColorManagementEnabled { enabled } => {
                 self.handle_set_color_management_enabled(enabled);

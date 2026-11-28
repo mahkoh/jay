@@ -40,7 +40,6 @@ use crate::configurable::ConfigureGroups;
 use crate::control_center::CCI_COLOR_MANAGEMENT;
 use crate::control_center::CCI_COMPOSITOR;
 use crate::control_center::CCI_GPUS;
-use crate::control_center::CCI_IDLE;
 use crate::control_center::CCI_LOOK_AND_FEEL;
 use crate::control_center::CCI_OUTPUTS;
 use crate::control_center::CCI_WORKSPACES;
@@ -93,7 +92,6 @@ use crate::globals::RemovableWaylandGlobal;
 use crate::globals::WaylandGlobal;
 use crate::icons::Icons;
 use crate::ifs::ext_foreign_toplevel_list_v1::ExtForeignToplevelListV1;
-use crate::ifs::ext_idle_notification_v1::ExtIdleNotificationV1;
 use crate::ifs::ext_session_lock_v1::ExtSessionLockV1;
 use crate::ifs::head_management::HeadManager;
 use crate::ifs::head_management::HeadNames;
@@ -127,9 +125,7 @@ use crate::ifs::wl_surface::tray::TrayItemIds;
 use crate::ifs::wl_surface::wl_subsurface::SubsurfaceIds;
 use crate::ifs::wl_surface::x_surface::xwindow::Xwindow;
 use crate::ifs::wl_surface::x_surface::xwindow::XwindowId;
-use crate::ifs::wl_surface::zwp_idle_inhibitor_v1::IdleInhibitorId;
 use crate::ifs::wl_surface::zwp_idle_inhibitor_v1::IdleInhibitorIds;
-use crate::ifs::wl_surface::zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1;
 use crate::ifs::wl_surface::zwp_input_popup_surface_v2::ZwpInputPopupSurfaceV2;
 use crate::ifs::wlr_output_manager::WlrOutputManagerState;
 use crate::ifs::workspace_manager::WorkspaceManagerState;
@@ -160,6 +156,7 @@ use crate::sm::ToplevelSession;
 use crate::sqlite::Sqlite;
 use crate::syncobj::wait_for_syncobj::WaitForSyncobj;
 use crate::tagged_acceptor::TaggedAcceptors;
+use crate::tasks::IdleState;
 use crate::theme::BarPosition;
 use crate::theme::Color;
 use crate::theme::ContainerBordersSetting;
@@ -216,6 +213,7 @@ use crate::utils::bhash::BHashSet;
 use crate::utils::bindings::Bindings;
 use crate::utils::box_cache::BoxCache;
 use crate::utils::box_cache::BoxUninit;
+use crate::utils::cell_ext::CellExt;
 use crate::utils::clonecell::CloneCell;
 use crate::utils::copyhashmap::CopyHashMap;
 use crate::utils::errorfmt::ErrorFmt;
@@ -241,14 +239,12 @@ use crate::video::drm::NodeType;
 use crate::virtual_output::VirtualOutputs;
 use crate::wheel::Wheel;
 use crate::wire::ExtForeignToplevelListV1Id;
-use crate::wire::ExtIdleNotificationV1Id;
 use crate::wire::JayRenderCtxId;
 use crate::wire::JaySeatEventsId;
 use crate::wire::JayWorkspaceWatcherId;
 use crate::wire::ZwlrForeignToplevelManagerV1Id;
 use crate::xwayland;
 use crate::xwayland::XWaylandEvent;
-use az::saturating_cast;
 use bstr::ByteSlice;
 use isnt::std_1::primitive::IsntSliceExt;
 use jay_config::PciId;
@@ -266,7 +262,6 @@ use std::ops::DerefMut;
 use std::rc::Rc;
 use std::rc::Weak;
 use std::sync::Arc;
-use std::time::Duration;
 use std::time::SystemTime;
 use thiserror::Error;
 use uapi::OwnedFd;
@@ -514,74 +509,6 @@ pub struct XWaylandState {
     pub windows: CopyHashMap<XwindowId, Rc<Xwindow>>,
     pub client: CloneCell<Option<Rc<Client>>>,
     pub display: CloneCell<Option<Rc<String>>>,
-}
-
-pub struct IdleState {
-    pub input: Cell<bool>,
-    pub change: AsyncEvent,
-    pub timeout: Cell<u64>,
-    pub grace_period: Cell<u64>,
-    pub timeout_changed: Cell<bool>,
-    pub inhibitors: CopyHashMap<IdleInhibitorId, Rc<ZwpIdleInhibitorV1>>,
-    pub inhibitors_changed: Cell<bool>,
-    pub backend_idle: Cell<bool>,
-    pub inhibited_idle_notifications:
-        CopyHashMap<(ClientId, ExtIdleNotificationV1Id), Rc<ExtIdleNotificationV1>>,
-    pub in_grace_period: Cell<bool>,
-}
-
-impl IdleState {
-    pub fn set_timeout(&self, state: &State, timeout: Duration) {
-        self.timeout.set(saturating_cast(timeout.as_nanos()));
-        self.timeout_changed(state);
-    }
-
-    pub fn set_grace_period(&self, state: &State, grace_period: Duration) {
-        self.grace_period
-            .set(saturating_cast(grace_period.as_nanos()));
-        self.timeout_changed(state);
-    }
-
-    fn timeout_changed(&self, state: &State) {
-        self.timeout_changed.set(true);
-        self.change.trigger();
-        state.trigger_cci(CCI_IDLE);
-    }
-
-    pub fn add_inhibitor(&self, state: &State, inhibitor: &Rc<ZwpIdleInhibitorV1>) {
-        self.inhibitors.set(inhibitor.inhibit_id, inhibitor.clone());
-        self.inhibitors_changed(state);
-    }
-
-    pub fn remove_inhibitor(&self, state: &State, inhibitor: &ZwpIdleInhibitorV1) {
-        self.inhibitors.remove(&inhibitor.inhibit_id);
-        self.inhibitors_changed(state);
-        if self.inhibitors.is_empty() {
-            self.resume_inhibited_notifications();
-        }
-    }
-
-    fn inhibitors_changed(&self, state: &State) {
-        self.inhibitors_changed.set(true);
-        self.change.trigger();
-        state.trigger_cci(CCI_IDLE);
-    }
-
-    fn resume_inhibited_notifications(&self) {
-        for notification in self.inhibited_idle_notifications.lock().drain_values() {
-            notification.resume.trigger();
-        }
-    }
-
-    pub fn add_inhibited_notification(&self, n: &Rc<ExtIdleNotificationV1>) {
-        self.inhibited_idle_notifications
-            .set((n.client.id, n.id), n.clone());
-    }
-
-    pub fn remove_inhibited_notification(&self, n: &ExtIdleNotificationV1) {
-        self.inhibited_idle_notifications
-            .remove(&(n.client.id, n.id));
-    }
 }
 
 pub struct InputDeviceData {
@@ -1526,6 +1453,7 @@ impl State {
         if let Some(sqlite) = &self.sqlite {
             sqlite.clear();
         }
+        self.idle.clear();
         self.tree.configure_groups.clear();
         self.tree.transactions.clear(self);
         self.global_tracers.clear();
@@ -1560,7 +1488,7 @@ impl State {
         output: &Rc<OutputNode>,
         hc: &mut dyn HardwareCursorUpdate,
     ) {
-        if self.idle.in_grace_period.get() {
+        if self.idle.grace_period_start.is_some() {
             hc.set_enabled(false);
             return;
         }
@@ -1580,7 +1508,7 @@ impl State {
 
     pub fn present_output(
         &self,
-        output: &OutputNode,
+        output: &Rc<OutputNode>,
         fb: &Rc<dyn GfxFramebuffer>,
         cd: &Rc<ColorDescription>,
         acquire_sync: AcquireSync,

@@ -83,7 +83,6 @@ use crate::sm::flush_toplevel_sessions;
 use crate::sqlite::Sqlite;
 use crate::sqlite::handle_sqlite_optimize;
 use crate::state::ConnectorData;
-use crate::state::IdleState;
 use crate::state::ScreenlockState;
 use crate::state::State;
 use crate::state::TreeState;
@@ -348,18 +347,7 @@ fn start_compositor2(
         drm_devs: Default::default(),
         drm_devs_by_dev_t: Default::default(),
         status: Default::default(),
-        idle: IdleState {
-            input: Default::default(),
-            change: Default::default(),
-            timeout: Cell::new(10 * 60 * 1_000_000_000),
-            grace_period: Cell::new(5_000_000_000),
-            timeout_changed: Default::default(),
-            inhibitors: Default::default(),
-            inhibitors_changed: Default::default(),
-            inhibited_idle_notifications: Default::default(),
-            backend_idle: Cell::new(true),
-            in_grace_period: Cell::new(false),
-        },
+        idle: Default::default(),
         run_args,
         xwayland: XWaylandState {
             enabled: Cell::new(true),

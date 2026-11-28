@@ -1634,6 +1634,10 @@ impl ConfigClient {
         self.send(&ClientMessage::SetIdleGracePeriod { period })
     }
 
+    pub fn set_idle_fade_period(&self, period: Duration) {
+        self.send(&ClientMessage::SetIdleFadePeriod { period })
+    }
+
     pub fn set_explicit_sync_enabled(&self, enabled: bool) {
         self.send(&ClientMessage::SetExplicitSyncEnabled { enabled })
     }

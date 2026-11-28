@@ -85,6 +85,7 @@ use jay_config::set_explicit_sync_enabled;
 use jay_config::set_flatten_container;
 use jay_config::set_float_above_fullscreen;
 use jay_config::set_idle;
+use jay_config::set_idle_fade_period;
 use jay_config::set_idle_grace_period;
 use jay_config::set_middle_click_paste_enabled;
 use jay_config::set_session_management_enabled;
@@ -517,12 +518,19 @@ impl Action {
                     }
                 })
             }
-            Action::ConfigureIdle { idle, grace_period } => b.new(move || {
+            Action::ConfigureIdle {
+                idle,
+                grace_period,
+                fade_period,
+            } => b.new(move || {
                 if let Some(idle) = idle {
                     set_idle(Some(idle))
                 }
                 if let Some(period) = grace_period {
                     set_idle_grace_period(period)
+                }
+                if let Some(period) = fade_period {
+                    set_idle_fade_period(period)
                 }
             }),
             Action::MoveToOutput {
@@ -1855,6 +1863,9 @@ fn load_config(initial_load: bool, auto_reload: bool, persistent: &Rc<Persistent
         }
         if let Some(period) = config.grace_period {
             set_idle_grace_period(period);
+        }
+        if let Some(period) = config.fade_period {
+            set_idle_fade_period(period);
         }
     }
     on_devices_enumerated({

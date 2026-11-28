@@ -4191,6 +4191,43 @@ Idle:
         The default is 5 seconds.
       ref: GracePeriod
       required: false
+    fade-period:
+      description: |
+        The fade period after the timeout expires.
+        
+        The fade period starts after the idle timeout expires. It is bounded above by the
+        length of the grace period. During this period, the screen fades to black.
+        
+        The default is 1 second.
+      ref: FadePeriod
+      required: false
+
+
+FadePeriod:
+  kind: table
+  description: |
+    The definition of a fade period.
+    
+    Omitted values are set to 0. If all values are 0, the fade period is disabled.
+    
+    - Example:
+    
+      ```toml
+      idle.fade-period.seconds = 1
+      ```
+  fields:
+    seconds:
+      description: The number of seconds the fade period lasts.
+      kind: number
+      integer_only: true
+      minimum: 0
+      required: false
+    milliseconds:
+      description: The number of milliseconds the fade period lasts.
+      kind: number
+      integer_only: true
+      minimum: 0
+      required: false
 
 
 GracePeriod:

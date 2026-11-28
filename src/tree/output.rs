@@ -277,7 +277,7 @@ pub trait BeforeLatchListener {
 }
 
 pub trait LatchListener {
-    fn after_latch(self: Rc<Self>, on: &OutputNode, tearing: bool);
+    fn after_latch(self: Rc<Self>, on: &Rc<OutputNode>, tearing: bool);
 }
 
 bitflags! {
@@ -415,7 +415,7 @@ impl OutputNode {
         }
     }
 
-    pub fn latched(&self, tearing: bool) {
+    pub fn latched(self: &Rc<Self>, tearing: bool) {
         self.schedule.latched();
         self.latch_event.for_each(|listener| {
             listener.after_latch(self, tearing);

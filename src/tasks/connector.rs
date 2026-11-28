@@ -259,6 +259,7 @@ impl ConnectorHandler {
         let ons = &on.node_state[LiveTL];
         on.add_damage_area(&ons.pos.get());
         self.data.damage();
+        self.state.idle.add_output(&self.state, &on);
         'outer: loop {
             while let Some(event) = self.data.connector.event() {
                 match event {
@@ -281,6 +282,7 @@ impl ConnectorHandler {
             }
             self.data.async_event.triggered().await;
         }
+        self.state.idle.remove_output(&on);
         if let Some(config) = self.state.config.get() {
             config.connector_disconnected(self.id);
         }

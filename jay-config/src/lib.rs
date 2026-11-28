@@ -462,6 +462,16 @@ pub fn set_idle_grace_period(timeout: Duration) {
     get!().set_idle_grace_period(timeout)
 }
 
+/// Configures the idle fade period.
+///
+/// The fade period starts after the idle timeout expires. It is bounded above by the
+/// length of the grace period. During this period, the screen fades to black.
+///
+/// The default is 1 second.
+pub fn set_idle_fade_period(timeout: Duration) {
+    get!().set_idle_fade_period(timeout)
+}
+
 /// Enables or disables explicit sync.
 ///
 /// Calling this after the compositor has started has no effect.

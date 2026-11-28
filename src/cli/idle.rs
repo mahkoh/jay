@@ -12,11 +12,13 @@ use crate::wire::JayIdleId;
 use crate::wire::WlSurfaceId;
 use crate::wire::jay_compositor;
 use crate::wire::jay_idle;
+use az::saturating_cast;
 use clap::Args;
 use clap::Subcommand;
 use std::cell::Cell;
 use std::fmt;
 use std::rc::Rc;
+use std::time::Duration;
 
 #[derive(Subcommand, Debug, Default)]
 pub enum IdleCmd {
@@ -27,6 +29,8 @@ pub enum IdleCmd {
     Set(IdleSetArgs),
     /// Set the idle grace period.
     SetGracePeriod(IdleSetGracePeriodArgs),
+    /// Set the idle fade period.
+    SetFadePeriod(IdleSetFadePeriodArgs),
 }
 
 #[derive(Args, Debug)]
@@ -59,6 +63,17 @@ pub struct IdleSetGracePeriodArgs {
     period: Vec<String>,
 }
 
+#[derive(Args, Debug)]
+pub struct IdleSetFadePeriodArgs {
+    /// The period during which the screen fades to black.
+    ///
+    /// This is a subset of the grace period.
+    ///
+    /// This uses the same formatting options as the idle timeout itself.
+    #[clap(verbatim_doc_comment, required = true)]
+    period: Vec<String>,
+}
+
 pub fn main(global: GlobalArgs, args: IdleArgs) {
     with_tool_client(async move |tc| {
         let idle = Idle { tc: tc.clone() };
@@ -83,6 +98,7 @@ impl Idle {
             IdleCmd::Status => self.status(global, idle).await,
             IdleCmd::Set(args) => self.set(idle, args).await,
             IdleCmd::SetGracePeriod(args) => self.set_grace_period(idle, args).await,
+            IdleCmd::SetFadePeriod(args) => self.set_fade_period(idle, args).await,
         }
     }
 
@@ -95,6 +111,10 @@ impl Idle {
         });
         let grace = Rc::new(Cell::new(0u64));
         jay_idle::GracePeriod::handle(tc, idle, grace.clone(), |iv, msg| {
+            iv.set(msg.period);
+        });
+        let fade = Rc::new(Cell::new(0u64));
+        jay_idle::FadePeriod::handle(tc, idle, fade.clone(), |iv, msg| {
             iv.set(msg.period);
         });
         struct Inhibitor {
@@ -119,6 +139,7 @@ impl Idle {
             let mut json = JsonIdle {
                 idle_sec: timeout.get(),
                 grace_sec: grace.get(),
+                fade_nsec: fade.get(),
                 inhibitors: vec![],
             };
             for inhibitor in &inhibitors {
@@ -131,13 +152,15 @@ impl Idle {
             }
             jsonl(&json);
         } else {
-            let interval = |iv: u64| {
+            let interval = |iv: Duration| {
                 fmt::from_fn(move |f| {
-                    let minutes = iv / 60;
-                    let seconds = iv % 60;
-                    if minutes == 0 && seconds == 0 {
+                    if iv.is_zero() {
                         write!(f, " disabled")?;
                     } else {
+                        let secs = iv.as_secs();
+                        let minutes = secs / 60;
+                        let seconds = secs % 60;
+                        let millis = iv.subsec_millis();
                         if minutes > 0 {
                             write!(f, " {minutes} minute")?;
                             if minutes > 1 {
@@ -150,12 +173,22 @@ impl Idle {
                                 write!(f, "s")?;
                             }
                         }
+                        if millis > 0 {
+                            write!(f, " {millis} millisecond")?;
+                            if millis > 1 {
+                                write!(f, "s")?;
+                            }
+                        }
                     }
                     Ok(())
                 })
             };
-            println!("Interval:{}", interval(timeout.get()));
-            println!("Grace period:{}", interval(grace.get()));
+            println!("Interval:{}", interval(Duration::from_secs(timeout.get())));
+            println!(
+                "Grace period:{}",
+                interval(Duration::from_secs(grace.get()))
+            );
+            println!("Fade period:{}", interval(Duration::from_nanos(fade.get())));
             if inhibitors.len() > 0 {
                 println!("Inhibitors:");
                 for inhibitor in inhibitors {
@@ -172,7 +205,7 @@ impl Idle {
         let tc = &self.tc;
         tc.send(jay_idle::SetInterval {
             self_id: idle,
-            interval: parse_idle_time(&args.interval),
+            interval: parse_idle_time(&args.interval).as_secs(),
         });
         tc.round_trip().await;
     }
@@ -181,16 +214,25 @@ impl Idle {
         let tc = &self.tc;
         tc.send(jay_idle::SetGracePeriod {
             self_id: idle,
-            period: parse_idle_time(&args.period),
+            period: parse_idle_time(&args.period).as_secs(),
+        });
+        tc.round_trip().await;
+    }
+
+    async fn set_fade_period(self, idle: JayIdleId, args: IdleSetFadePeriodArgs) {
+        let tc = &self.tc;
+        tc.send(jay_idle::SetFadePeriod {
+            self_id: idle,
+            period: saturating_cast(parse_idle_time(&args.period).as_nanos()),
         });
         tc.round_trip().await;
     }
 }
 
-fn parse_idle_time(time: &[String]) -> u64 {
+fn parse_idle_time(time: &[String]) -> Duration {
     if time.len() == 1 && time[0] == "disabled" {
-        0
+        Duration::ZERO
     } else {
-        parse_duration(time).as_secs() as u64
+        parse_duration(time)
     }
 }

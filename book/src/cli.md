@@ -607,6 +607,15 @@ Set the grace period (screens go black but are not locked/disabled):
 ~$ jay idle set-grace-period disabled
 ```
 
+### `jay idle set-fade-period`
+
+Set the fade period (the screen fades to black):
+
+```shell
+~$ jay idle set-fade-period 2s
+~$ jay idle set-fade-period disabled
+```
+
 ### `jay unlock`
 
 Unlock the compositor. This is useful when the screen locker crashes and the

@@ -1986,6 +1986,23 @@
         }
       ]
     },
+    "FadePeriod": {
+      "description": "The definition of a fade period.\n\nOmitted values are set to 0. If all values are 0, the fade period is disabled.\n\n- Example:\n\n  ```toml\n  idle.fade-period.seconds = 1\n  ```\n",
+      "type": "object",
+      "properties": {
+        "seconds": {
+          "type": "integer",
+          "description": "The number of seconds the fade period lasts.",
+          "minimum": 0.0
+        },
+        "milliseconds": {
+          "type": "integer",
+          "description": "The number of milliseconds the fade period lasts.",
+          "minimum": 0.0
+        }
+      },
+      "required": []
+    },
     "FallbackOutputMode": {
       "type": "string",
       "description": "Defines which output is used when no particular output is specified.\n\nThis configures where to place a newly opened window or workspace, what window to focus when a\nwindow is closed, which workspace is moved with move-to-output, and similar actions.\n",
@@ -2104,6 +2121,10 @@
         "grace-period": {
           "description": "The grace period after the timeout expires.\n\nDuring the grace period, the screen goes black but the outputs are not yet\ndisabled and the `on-idle` action does not yet run. This is a visual indicator\nthat the system will soon get idle.\n\nThe default is 5 seconds.\n",
           "$ref": "#/$defs/GracePeriod"
+        },
+        "fade-period": {
+          "description": "The fade period after the timeout expires.\n\nThe fade period starts after the idle timeout expires. It is bounded above by the\nlength of the grace period. During this period, the screen fades to black.\n\nThe default is 1 second.\n",
+          "$ref": "#/$defs/FadePeriod"
         }
       },
       "required": []

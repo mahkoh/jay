@@ -15,6 +15,7 @@ use crate::tasks::slow_clients::SlowClientHandler;
 use crate::tasks::slow_clients::SlowEiClientHandler;
 pub use connector::handle as handle_connector;
 pub use hardware_cursor::handle_hardware_cursor_tick;
+pub use idle::IdleState;
 pub use idle::idle;
 use std::rc::Rc;
 use std::time::Duration;
