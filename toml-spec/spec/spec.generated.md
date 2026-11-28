@@ -3847,6 +3847,44 @@ The table has the following fields:
   The value of this field should be a string.
 
 
+<a name="types-FadePeriod"></a>
+### `FadePeriod`
+
+The definition of a fade period.
+
+Omitted values are set to 0. If all values are 0, the fade period is disabled.
+
+- Example:
+
+  ```toml
+  idle.fade-period.seconds = 1
+  ```
+
+Values of this type should be tables.
+
+The table has the following fields:
+
+- `seconds` (optional):
+
+  The number of seconds the fade period lasts.
+
+  The value of this field should be a number.
+
+  The numbers should be integers.
+
+  The numbers should be greater than or equal to 0.
+
+- `milliseconds` (optional):
+
+  The number of milliseconds the fade period lasts.
+
+  The value of this field should be a number.
+
+  The numbers should be integers.
+
+  The numbers should be greater than or equal to 0.
+
+
 <a name="types-FallbackOutputMode"></a>
 ### `FallbackOutputMode`
 
@@ -4166,6 +4204,17 @@ The table has the following fields:
   The default is 5 seconds.
 
   The value of this field should be a [GracePeriod](#types-GracePeriod).
+
+- `fade-period` (optional):
+
+  The fade period after the timeout expires.
+  
+  The fade period starts after the idle timeout expires. It is bounded above by the
+  length of the grace period. During this period, the screen fades to black.
+  
+  The default is 1 second.
+
+  The value of this field should be a [FadePeriod](#types-FadePeriod).
 
 
 <a name="types-Input"></a>

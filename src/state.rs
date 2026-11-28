@@ -213,6 +213,7 @@ use crate::utils::bhash::BHashSet;
 use crate::utils::bindings::Bindings;
 use crate::utils::box_cache::BoxCache;
 use crate::utils::box_cache::BoxUninit;
+use crate::utils::cell_ext::CellExt;
 use crate::utils::clonecell::CloneCell;
 use crate::utils::copyhashmap::CopyHashMap;
 use crate::utils::errorfmt::ErrorFmt;
@@ -1487,7 +1488,7 @@ impl State {
         output: &Rc<OutputNode>,
         hc: &mut dyn HardwareCursorUpdate,
     ) {
-        if self.idle.in_grace_period.get() {
+        if self.idle.grace_period_start.is_some() {
             hc.set_enabled(false);
             return;
         }

@@ -416,11 +416,13 @@ impl Parser for ConfigParser<'_, '_, '_> {
         }
         let mut idle = None;
         let mut grace_period = None;
+        let mut fade_period = None;
         if let Some(value) = idle_val {
             match value.parse(&mut IdleParser(self.0)) {
                 Ok(v) => {
                     idle = v.timeout;
                     grace_period = v.grace_period;
+                    fade_period = v.fade_period;
                 }
                 Err(e) => {
                     log::warn!("Could not parse the idle timeout: {}", self.0.error(e));
@@ -714,6 +716,7 @@ impl Parser for ConfigParser<'_, '_, '_> {
             inputs,
             idle,
             grace_period,
+            fade_period,
             focus_follows_mouse: focus_follows_mouse.despan().unwrap_or(true),
             window_management_key,
             vrr,

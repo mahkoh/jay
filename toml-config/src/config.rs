@@ -150,6 +150,7 @@ pub enum Action {
     ConfigureIdle {
         idle: Option<Duration>,
         grace_period: Option<Duration>,
+        fade_period: Option<Duration>,
     },
     ConfigureInput {
         input: Box<Input>,
@@ -651,6 +652,7 @@ pub struct Config {
     pub inputs: Vec<Input>,
     pub idle: Option<Duration>,
     pub grace_period: Option<Duration>,
+    pub fade_period: Option<Duration>,
     pub explicit_sync_enabled: Option<bool>,
     pub focus_follows_mouse: bool,
     pub window_management_key: Option<ModifiedKeySym>,

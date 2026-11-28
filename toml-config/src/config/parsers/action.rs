@@ -453,6 +453,7 @@ impl ActionParser<'_, '_, '_> {
         Ok(Action::ConfigureIdle {
             idle: idle.timeout,
             grace_period: idle.grace_period,
+            fade_period: idle.fade_period,
         })
     }
 

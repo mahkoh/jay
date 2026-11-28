@@ -29,6 +29,7 @@ pub struct IdleParser<'a, 'b, 'c>(pub &'a Context<'b, 'c>);
 pub struct Idle {
     pub timeout: Option<Duration>,
     pub grace_period: Option<Duration>,
+    pub fade_period: Option<Duration>,
 }
 
 impl Parser for IdleParser<'_, '_, '_> {
@@ -46,10 +47,12 @@ impl Parser for IdleParser<'_, '_, '_> {
             minutes, //
             seconds,
             grace_period_val,
+            fade_period_val,
         ) = ext.extract((
             opt(n64("minutes")),
             opt(n64("seconds")),
             opt(val("grace-period")),
+            opt(val("fade-period")),
         ))?;
         let mut timeout = None;
         if minutes.is_some() || seconds.is_some() {
@@ -59,9 +62,14 @@ impl Parser for IdleParser<'_, '_, '_> {
         if let Some(gp) = grace_period_val {
             grace_period = Some(gp.parse(&mut GracePeriodParser(self.0))?);
         }
+        let mut fade_period = None;
+        if let Some(gp) = fade_period_val {
+            fade_period = Some(gp.parse(&mut FadePeriodParser(self.0))?);
+        }
         Ok(Idle {
             timeout,
             grace_period,
+            fade_period,
         })
     }
 }
@@ -88,6 +96,34 @@ impl Parser for GracePeriodParser<'_, '_, '_> {
         ))?;
         let grace_period = parse_duration(&minutes, &seconds);
         Ok(grace_period)
+    }
+}
+
+struct FadePeriodParser<'a, 'b, 'c>(pub &'a Context<'b, 'c>);
+
+impl Parser for FadePeriodParser<'_, '_, '_> {
+    type Value = Duration;
+    type Error = IdleParserError;
+    const EXPECTED: &'static [DataType] = &[DataType::Table];
+
+    fn parse_table(
+        &mut self,
+        span: Span,
+        table: &IndexMap<Spanned<String>, Spanned<Value>>,
+    ) -> ParseResult<Self> {
+        let mut ext = Extractor::new(self.0, span, table);
+        let (seconds, milliseconds) = ext.extract((
+            opt(n64("seconds")), //
+            opt(n64("milliseconds")),
+        ))?;
+        let fade_period = Duration::from_millis(
+            seconds
+                .despan()
+                .unwrap_or_default()
+                .saturating_mul(1_000)
+                .saturating_add(milliseconds.despan().unwrap_or_default()),
+        );
+        Ok(fade_period)
     }
 }
 

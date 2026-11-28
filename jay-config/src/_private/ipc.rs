@@ -1176,6 +1176,9 @@ pub enum ClientMessage<'a> {
         style: JcMonoStyle,
     },
     GetDefaultMonoStyle,
+    SetIdleFadePeriod {
+        period: Duration,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug)]

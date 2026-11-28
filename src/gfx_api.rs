@@ -1196,14 +1196,6 @@ pub fn create_render_pass(
     visualize_compositing: bool,
 ) -> GfxRenderPass {
     let srgb_gamma22 = state.color_manager.srgb_gamma22();
-    if fill_black_in_grace_period && state.idle.in_grace_period.get() {
-        return GfxRenderPass {
-            ops: vec![],
-            clear: Some(Color::SOLID_BLACK),
-            clear_cd: srgb_gamma22.linear.clone(),
-            flags: Default::default(),
-        };
-    }
     let mut ops = vec![];
     let mut renderer = Renderer {
         base: renderer_base(
@@ -1281,6 +1273,16 @@ pub fn create_render_pass(
                 skip_for_scanout: true,
                 ..Default::default()
             },
+        );
+    }
+    if fill_black_in_grace_period && let Some(alpha) = state.idle.grace_period_alpha(state) {
+        renderer.base.sync();
+        renderer.base.fill_scaled_boxes(
+            &[renderer.pixel_extents],
+            &Color::SOLID_BLACK,
+            Some(alpha),
+            &srgb_gamma22.linear,
+            RenderIntent::Perceptual,
         );
     }
     let c = match black_background {
