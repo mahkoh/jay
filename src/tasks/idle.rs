@@ -1,14 +1,25 @@
 use crate::backend::transaction::BackendConnectorTransactionError;
 use crate::backend::transaction::ConnectorTransaction;
+use crate::client::ClientId;
+use crate::control_center::CCI_IDLE;
+use crate::ifs::ext_idle_notification_v1::ExtIdleNotificationV1;
+use crate::ifs::wl_surface::zwp_idle_inhibitor_v1::IdleInhibitorId;
+use crate::ifs::wl_surface::zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1;
 use crate::io_uring::PendingTimeout;
 use crate::io_uring::TimeoutCallback;
 use crate::state::State;
 use crate::tree::TreeTimeline::RenderTL;
+use crate::utils::asyncevent::AsyncEvent;
+use crate::utils::copyhashmap::CopyHashMap;
 use crate::utils::errorfmt::ErrorFmt;
+use crate::utils::hash_map_ext::HashMapExt;
+use crate::wire::ExtIdleNotificationV1Id;
+use az::saturating_cast;
 use jay_algorithms::oserror::OsError;
 use run_on_drop::on_drop;
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Duration;
 
 pub async fn idle(state: Rc<State>) {
     state.idle.change.trigger();
@@ -34,6 +45,93 @@ struct Idle {
     dead: Cell<bool>,
     is_inhibited: Cell<bool>,
     last_input: Cell<u64>,
+}
+
+pub struct IdleState {
+    pub input: Cell<bool>,
+    pub change: AsyncEvent,
+    pub timeout: Cell<u64>,
+    pub grace_period: Cell<u64>,
+    timeout_changed: Cell<bool>,
+    pub inhibitors: CopyHashMap<IdleInhibitorId, Rc<ZwpIdleInhibitorV1>>,
+    inhibitors_changed: Cell<bool>,
+    pub backend_idle: Cell<bool>,
+    inhibited_idle_notifications:
+        CopyHashMap<(ClientId, ExtIdleNotificationV1Id), Rc<ExtIdleNotificationV1>>,
+    pub in_grace_period: Cell<bool>,
+}
+
+const NS_PER_SEC: u64 = 1_000_000_000;
+
+impl Default for IdleState {
+    fn default() -> Self {
+        Self {
+            input: Default::default(),
+            change: Default::default(),
+            timeout: Cell::new(10 * 60 * NS_PER_SEC),
+            grace_period: Cell::new(5 * NS_PER_SEC),
+            timeout_changed: Default::default(),
+            inhibitors: Default::default(),
+            inhibitors_changed: Default::default(),
+            inhibited_idle_notifications: Default::default(),
+            backend_idle: Cell::new(true),
+            in_grace_period: Cell::new(false),
+        }
+    }
+}
+
+impl IdleState {
+    pub fn set_timeout(&self, state: &State, timeout: Duration) {
+        self.timeout.set(saturating_cast(timeout.as_nanos()));
+        self.timeout_changed(state);
+    }
+
+    pub fn set_grace_period(&self, state: &State, grace_period: Duration) {
+        self.grace_period
+            .set(saturating_cast(grace_period.as_nanos()));
+        self.timeout_changed(state);
+    }
+
+    fn timeout_changed(&self, state: &State) {
+        self.timeout_changed.set(true);
+        self.change.trigger();
+        state.trigger_cci(CCI_IDLE);
+    }
+
+    pub fn add_inhibitor(&self, state: &State, inhibitor: &Rc<ZwpIdleInhibitorV1>) {
+        self.inhibitors.set(inhibitor.inhibit_id, inhibitor.clone());
+        self.inhibitors_changed(state);
+    }
+
+    pub fn remove_inhibitor(&self, state: &State, inhibitor: &ZwpIdleInhibitorV1) {
+        self.inhibitors.remove(&inhibitor.inhibit_id);
+        self.inhibitors_changed(state);
+        if self.inhibitors.is_empty() {
+            self.resume_inhibited_notifications();
+        }
+    }
+
+    fn inhibitors_changed(&self, state: &State) {
+        self.inhibitors_changed.set(true);
+        self.change.trigger();
+        state.trigger_cci(CCI_IDLE);
+    }
+
+    fn resume_inhibited_notifications(&self) {
+        for notification in self.inhibited_idle_notifications.lock().drain_values() {
+            notification.resume.trigger();
+        }
+    }
+
+    pub fn add_inhibited_notification(&self, n: &Rc<ExtIdleNotificationV1>) {
+        self.inhibited_idle_notifications
+            .set((n.client.id, n.id), n.clone());
+    }
+
+    pub fn remove_inhibited_notification(&self, n: &ExtIdleNotificationV1) {
+        self.inhibited_idle_notifications
+            .remove(&(n.client.id, n.id));
+    }
 }
 
 impl Idle {
