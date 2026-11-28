@@ -1452,6 +1452,7 @@ impl State {
         if let Some(sqlite) = &self.sqlite {
             sqlite.clear();
         }
+        self.idle.clear();
         self.tree.configure_groups.clear();
         self.tree.transactions.clear(self);
         self.global_tracers.clear();

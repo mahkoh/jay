@@ -8,16 +8,20 @@ use crate::ifs::wl_surface::zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1;
 use crate::io_uring::PendingTimeout;
 use crate::io_uring::TimeoutCallback;
 use crate::state::State;
+use crate::tree::OutputNode;
+use crate::tree::OutputNodeId;
 use crate::tree::TreeTimeline::RenderTL;
 use crate::utils::asyncevent::AsyncEvent;
 use crate::utils::copyhashmap::CopyHashMap;
 use crate::utils::errorfmt::ErrorFmt;
+use crate::utils::fx_hash::FHashMap;
 use crate::utils::hash_map_ext::HashMapExt;
 use crate::wire::ExtIdleNotificationV1Id;
 use az::saturating_cast;
 use jay_algorithms::oserror::OsError;
 use run_on_drop::on_drop;
 use std::cell::Cell;
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -59,6 +63,11 @@ pub struct IdleState {
     inhibited_idle_notifications:
         CopyHashMap<(ClientId, ExtIdleNotificationV1Id), Rc<ExtIdleNotificationV1>>,
     pub in_grace_period: Cell<bool>,
+    outputs: RefCell<FHashMap<OutputNodeId, IdleOutput>>,
+}
+
+struct IdleOutput {
+    _on: Rc<OutputNode>,
 }
 
 const NS_PER_SEC: u64 = 1_000_000_000;
@@ -76,11 +85,16 @@ impl Default for IdleState {
             inhibited_idle_notifications: Default::default(),
             backend_idle: Cell::new(true),
             in_grace_period: Cell::new(false),
+            outputs: Default::default(),
         }
     }
 }
 
 impl IdleState {
+    pub fn clear(&self) {
+        self.outputs.borrow_mut().clear();
+    }
+
     pub fn set_timeout(&self, state: &State, timeout: Duration) {
         self.timeout.set(saturating_cast(timeout.as_nanos()));
         self.timeout_changed(state);
@@ -131,6 +145,15 @@ impl IdleState {
     pub fn remove_inhibited_notification(&self, n: &ExtIdleNotificationV1) {
         self.inhibited_idle_notifications
             .remove(&(n.client.id, n.id));
+    }
+
+    pub fn add_output(&self, _state: &Rc<State>, on: &Rc<OutputNode>) {
+        let output = IdleOutput { _on: on.clone() };
+        self.outputs.borrow_mut().insert(on.id, output);
+    }
+
+    pub fn remove_output(&self, on: &OutputNode) {
+        self.outputs.borrow_mut().remove(&on.id);
     }
 }
 
