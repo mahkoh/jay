@@ -1506,7 +1506,7 @@ impl State {
 
     pub fn present_output(
         &self,
-        output: &OutputNode,
+        output: &Rc<OutputNode>,
         fb: &Rc<dyn GfxFramebuffer>,
         cd: &Rc<ColorDescription>,
         acquire_sync: AcquireSync,

@@ -2593,7 +2593,7 @@ impl BeforeLatchListener for WlSurface {
 }
 
 impl LatchListener for WlSurface {
-    fn after_latch(self: Rc<Self>, _on: &OutputNode, tearing: bool) {
+    fn after_latch(self: Rc<Self>, _on: &Rc<OutputNode>, tearing: bool) {
         if self.visible[LiveTL].get() {
             if self.latched_commit_version.get() < self.commit_version.get() {
                 let latched = &mut *self.latched_presentation_feedback.borrow_mut();
