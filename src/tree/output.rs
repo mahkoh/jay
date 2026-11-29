@@ -291,7 +291,7 @@ bitflags! {
 }
 
 pub trait VblankListener {
-    fn after_vblank(self: Rc<Self>);
+    fn after_vblank(self: Rc<Self>, on: &Rc<OutputNode>);
 }
 
 pub trait PresentationListener {
@@ -422,9 +422,9 @@ impl OutputNode {
         });
     }
 
-    pub fn vblank(&self) {
+    pub fn vblank(self: &Rc<Self>) {
         self.vblank_event.for_each(|listener| {
-            listener.after_vblank();
+            listener.after_vblank(self);
         });
         if self.global.connector.needs_vblank_emulation.get() {
             if self.vblank_event.has_listeners() {

@@ -8,10 +8,10 @@ use crate::ifs::wl_surface::zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1;
 use crate::io_uring::PendingTimeout;
 use crate::io_uring::TimeoutCallback;
 use crate::state::State;
-use crate::tree::LatchListener;
 use crate::tree::OutputNode;
 use crate::tree::OutputNodeId;
 use crate::tree::TreeTimeline::RenderTL;
+use crate::tree::VblankListener;
 use crate::utils::asyncevent::AsyncEvent;
 use crate::utils::cell_ext::CellExt;
 use crate::utils::copyhashmap::CopyHashMap;
@@ -75,7 +75,7 @@ pub struct IdleState {
 
 struct IdleOutput {
     on: Rc<OutputNode>,
-    listener: EventListener<dyn LatchListener>,
+    listener: EventListener<dyn VblankListener>,
 }
 
 const NS_PER_SEC: u64 = 1_000_000_000;
@@ -164,10 +164,10 @@ impl IdleState {
 
     pub fn add_output(&self, state: &Rc<State>, on: &Rc<OutputNode>) {
         let listener = EventListener::new(
-            Rc::downgrade(state.tv_wrap_rc_ref::<StateIdleView>()) as Weak<dyn LatchListener>
+            Rc::downgrade(state.tv_wrap_rc_ref::<StateIdleView>()) as Weak<dyn VblankListener>
         );
         if self.grace_period_start.is_some() {
-            listener.attach(&on.latch_event);
+            listener.attach(&on.vblank_event);
         }
         let output = IdleOutput {
             on: on.clone(),
@@ -250,7 +250,7 @@ impl Idle {
         }
         if val {
             for output in self.state.idle.outputs.borrow().values() {
-                output.listener.attach(&output.on.latch_event);
+                output.listener.attach(&output.on.vblank_event);
             }
         }
     }
@@ -337,8 +337,8 @@ impl TimeoutCallback for Idle {
 
 struct StateIdleView;
 
-impl LatchListener for TypeView<State, StateIdleView> {
-    fn after_latch(self: Rc<Self>, on: &Rc<OutputNode>, _tearing: bool) {
+impl VblankListener for TypeView<State, StateIdleView> {
+    fn after_vblank(self: Rc<Self>, on: &Rc<OutputNode>) {
         on.schedule_damage();
         let idle = &self.idle;
         if (idle.grace_period_start.is_none() || idle.grace_period_alpha(&self) == Some(1.0))
