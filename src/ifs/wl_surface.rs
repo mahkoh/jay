@@ -2575,7 +2575,7 @@ efrom!(WlSurfaceError, ZwlrLayerSurfaceV1Error);
 efrom!(WlSurfaceError, CommitTimelineError);
 
 impl VblankListener for WlSurface {
-    fn after_vblank(self: Rc<Self>) {
+    fn after_vblank(self: Rc<Self>, _on: &Rc<OutputNode>) {
         if self.visible[LiveTL].get() {
             self.flush_frame_requests(&mut self.frame_requests.borrow_mut());
         }
