@@ -1179,6 +1179,10 @@ pub enum ClientMessage<'a> {
     SetIdleFadePeriod {
         period: Duration,
     },
+    SetDisableWhileTyping {
+        device: InputDevice,
+        enabled: bool,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug)]
