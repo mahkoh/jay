@@ -2215,6 +2215,10 @@ impl OutputNode {
         }
     }
 
+    pub fn damage(&self) {
+        self.state.damage(self.node_state[RenderTL].pos.get());
+    }
+
     pub fn schedule_damage(self: &Rc<Self>) {
         if self.damage_scheduled.replace(true) {
             return;

@@ -339,7 +339,7 @@ struct StateIdleView;
 
 impl VblankListener for TypeView<State, StateIdleView> {
     fn after_vblank(self: Rc<Self>, on: &Rc<OutputNode>) {
-        on.schedule_damage();
+        on.damage();
         let idle = &self.idle;
         if (idle.grace_period_start.is_none() || idle.grace_period_alpha(&self) == Some(1.0))
             && let Some(output) = idle.outputs.borrow().get(&on.id)
