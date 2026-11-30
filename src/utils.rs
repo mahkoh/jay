@@ -113,6 +113,7 @@ pub mod timer;
 pub mod tri;
 pub mod type_view;
 pub mod type_wrapper;
+pub mod udev;
 pub mod uid;
 pub mod unique_process_id;
 pub mod vasprintf;
