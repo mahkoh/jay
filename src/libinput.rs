@@ -25,7 +25,6 @@ use crate::libinput::sys::libinput_path_create_context;
 use crate::libinput::sys::libinput_unref;
 use crate::utils::errorfmt::ErrorFmt;
 use crate::utils::ptr_ext::PtrExt;
-use crate::utils::udev::UdevError;
 use crate::utils::vasprintf::vasprintf;
 use bstr::ByteSlice;
 use jay_algorithms::oserror::OsError;
@@ -84,8 +83,6 @@ pub enum LibInputError {
     DeviceUnavailable,
     #[error("Dupfd failed")]
     DupFd(#[source] OsError),
-    #[error("The udev subsystem produced an error")]
-    Udev(#[from] UdevError),
     #[error("Stat failed")]
     Stat(#[source] OsError),
 }
