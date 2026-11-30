@@ -2080,6 +2080,11 @@ impl State {
         if self.lock.locked[LiveTL].get() {
             config.locked(true);
         }
+        for seat in self.globals.seats.lock().values() {
+            if seat.shortcuts_inhibited() {
+                config.shortcuts_inhibited(seat.id(), true);
+            }
+        }
     }
 
     pub fn set_ei_socket_enabled(self: &Rc<Self>, enabled: bool) {

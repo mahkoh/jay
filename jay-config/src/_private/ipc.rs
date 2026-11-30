@@ -162,6 +162,10 @@ pub enum ServerMessage {
     Locked {
         locked: bool,
     },
+    ShortcutsInhibited {
+        seat: Seat,
+        inhibited: bool,
+    },
 }
 
 #[derive(Serialize, Deserialize, Debug)]

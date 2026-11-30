@@ -462,6 +462,8 @@ table. They support:
   (defaults to `false`). See [Repeating shortcuts](#repeating-shortcuts).
 - **`allow-locked`** -- whether the shortcut fires even while the screen is
   locked (defaults to `false`). See [Shortcuts while locked](#shortcuts-while-the-screen-is-locked).
+- **`allow-inhibited`** -- whether the shortcut fires even while the focused
+  window inhibits shortcuts (defaults to `false`). See [Shortcuts while inhibited](#shortcuts-while-inhibited).
 
 ### Volume keys regardless of modifiers
 
@@ -550,6 +552,26 @@ XF86AudioLowerVolume = {
 
 `allow-locked` is only available on complex shortcuts; entries in the plain
 `[shortcuts]` table never fire while locked.
+
+### Shortcuts while inhibited
+
+By default, shortcuts do not fire while the focused window inhibits them --
+all keyboard input goes to that window. Only windows with the
+`keyboard-shortcuts-inhibit` [capability](../window-rules.md#granting-privileges)
+can do this. Set `allow-inhibited = true` to let a shortcut fire even while
+inhibited. This is most useful for shortcuts that must always work, such as
+closing the focused window:
+
+```toml
+[complex-shortcuts]
+alt-shift-c = {
+    action = "close",
+    allow-inhibited = true,
+}
+```
+
+`allow-inhibited` is only available on complex shortcuts; entries in the plain
+`[shortcuts]` table never fire while inhibited.
 
 ## Marks
 
