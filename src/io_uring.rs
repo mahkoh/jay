@@ -6,6 +6,7 @@ use crate::io_uring::ops::async_cancel::AsyncCancelTask;
 use crate::io_uring::ops::connect::ConnectTask;
 use crate::io_uring::ops::futex::FutexWaitTask;
 use crate::io_uring::ops::futex::FutexWakeTask;
+use crate::io_uring::ops::peekmsg::PeekmsgTask;
 use crate::io_uring::ops::poll::PollTask;
 use crate::io_uring::ops::poll_external::PollExternalTask;
 use crate::io_uring::ops::read_multishot::ReadMultishotTask;
@@ -259,6 +260,7 @@ impl IoUring {
             cached_read_writes: Default::default(),
             cached_read_writes_no_cancel: Default::default(),
             cached_cancels: Default::default(),
+            cached_peekmsg: Default::default(),
             cached_polls: Default::default(),
             cached_polls_external: Default::default(),
             cached_sendmsg: Default::default(),
@@ -341,6 +343,7 @@ struct IoUringData {
     cached_read_writes: Stack<Box<ReadWriteTask>>,
     cached_read_writes_no_cancel: Stack<Box<ReadWriteNoCancelTask>>,
     cached_cancels: Stack<Box<AsyncCancelTask>>,
+    cached_peekmsg: Stack<Box<PeekmsgTask>>,
     cached_polls: Stack<Box<PollTask>>,
     cached_polls_external: Stack<Box<PollExternalTask>>,
     cached_sendmsg: Stack<Box<SendmsgTask>>,
