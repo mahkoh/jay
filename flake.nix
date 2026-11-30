@@ -45,7 +45,6 @@
           libinput,
           pango,
           sqlite,
-          udev,
           vulkan-loader,
           xkeyboard-config,
 
@@ -76,7 +75,6 @@
               fontconfig
               libinput
               pango
-              udev
               xkeyboard-config
             ];
 

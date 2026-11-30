@@ -8,7 +8,6 @@ at build time.
 | Library       | Arch Linux     | Fedora               | Debian / Ubuntu      |
 |---------------|----------------|----------------------|----------------------|
 | libinput      | `libinput`     | `libinput-devel`     | `libinput-dev`       |
-| libudev       | `systemd-libs` | `systemd-devel`      | `libudev-dev`        |
 | libpangocairo | `pango`        | `pango-devel`        | `libpango1.0-dev`    |
 | libfontconfig | `fontconfig`   | `fontconfig-devel`   | `libfontconfig-dev`  |
 
@@ -17,19 +16,19 @@ at build time.
 Arch Linux:
 
 ```shell
-~$ sudo pacman -S libinput mesa systemd-libs pango fontconfig
+~$ sudo pacman -S libinput mesa pango fontconfig
 ```
 
 Fedora:
 
 ```shell
-~$ sudo dnf install libinput-devel systemd-devel pango-devel fontconfig-devel
+~$ sudo dnf install libinput-devel pango-devel fontconfig-devel
 ```
 
 Debian / Ubuntu:
 
 ```shell
-~$ sudo apt install libinput-dev libudev-dev libpango1.0-dev libfontconfig-dev
+~$ sudo apt install libinput-dev libpango1.0-dev libfontconfig-dev
 ```
 
 You also need a C compiler (GCC or Clang) and the latest stable version of

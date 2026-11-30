@@ -1,7 +1,6 @@
 /*
 dir backend {
     @inherit dfs_backend,
-    monitor_fd: reg,
     libinput_fd: reg,
     signaled_sync_file: reg (opt, no_timeout),
     render_device: link (opt),
@@ -333,10 +332,6 @@ impl backend::Dir for MetalBackend {
     type ViewRenderCtx = render_ctx::View;
     type BaseRenderCtx = MetalRenderContext;
     type ViewDevs = DevTDir<DrmDevs>;
-
-    fn read_monitor_fd(&self, buf: &mut String, ctx: &StrCtx<'_>) {
-        self.monitor_fd.raw().str_fmt(buf, ctx);
-    }
 
     fn read_libinput_fd(&self, buf: &mut String, ctx: &StrCtx<'_>) {
         self.libinput_fd.raw().str_fmt(buf, ctx);

@@ -5,6 +5,7 @@ pub mod accept;
 pub mod async_cancel;
 pub mod connect;
 pub mod futex;
+pub mod peekmsg;
 pub mod poll;
 pub mod poll_external;
 pub mod read_multishot;

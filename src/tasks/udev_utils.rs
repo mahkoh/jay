@@ -1,8 +1,6 @@
-use crate::udev::Udev;
-use crate::udev::UdevDeviceType;
 use crate::utils::errorfmt::ErrorFmt;
+use crate::utils::udev::UdevDevice;
 use jay_config::PciId;
-use std::rc::Rc;
 use uapi::c;
 
 #[derive(Default, Debug)]
@@ -16,36 +14,29 @@ pub struct UdevProps {
 
 pub fn udev_props(dev_t: c::dev_t, depth: usize) -> UdevProps {
     let mut res = UdevProps::default();
-    let udev = match Udev::new() {
-        Ok(udev) => Rc::new(udev),
-        Err(e) => {
-            log::error!("Could not create a udev instance: {e}");
-            return res;
-        }
-    };
-    let mut dev = match udev.create_device_from_devnum(UdevDeviceType::Character, dev_t) {
+    let mut dev = match UdevDevice::from_devnum(dev_t) {
         Ok(dev) => dev,
         Err(e) => {
             log::error!("{}", ErrorFmt(e));
             return res;
         }
     };
-    res.devnode = dev.devnode().map(|s| s.to_string_lossy().into_owned());
+    res.devnode = dev.devnode().map(|s| s.display().to_string());
     for _ in 0..depth {
         dev = match dev.parent() {
-            Ok(dev) => dev,
-            Err(e) => {
-                log::error!("{}", ErrorFmt(e));
+            Some(dev) => dev,
+            _ => {
+                log::error!("The device has no parent");
                 return res;
             }
         }
     }
-    res.syspath = dev.syspath().map(|s| s.to_string_lossy().into_owned());
-    res.vendor = dev.vendor().map(|s| s.to_string_lossy().into_owned());
-    res.model = dev.model().map(|s| s.to_string_lossy().into_owned());
+    res.syspath = Some(dev.syspath().display().to_string());
+    res.vendor = dev.vendor().map(|s| s.display().to_string());
+    res.model = dev.model().map(|s| s.display().to_string());
     {
         let Some(id) = dev.pci_id() else { return res };
-        let id = id.to_string_lossy();
+        let id = id.display().to_string();
         let Some(colon) = id.find(':') else {
             return res;
         };

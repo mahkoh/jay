@@ -131,7 +131,6 @@ mod tools;
 mod transactions;
 mod tree;
 mod tree_serial_groups;
-mod udev;
 mod udmabuf;
 mod user_session;
 mod utils;
