@@ -37,6 +37,10 @@ where
 }
 
 pub trait TypeViewExt1 {
+    fn tv_wrap_ref<V>(&self) -> &TypeView<Self, V>
+    where
+        V: ?Sized;
+
     fn tv_wrap_rc_ref<V>(self: &Rc<Self>) -> &Rc<TypeView<Self, V>>
     where
         V: ?Sized;
@@ -51,6 +55,13 @@ pub trait TypeViewExt1 {
 }
 
 impl<T> TypeViewExt1 for T {
+    fn tv_wrap_ref<V>(&self) -> &TypeView<Self, V>
+    where
+        V: ?Sized,
+    {
+        unsafe { mem::transmute(self) }
+    }
+
     fn tv_wrap_rc_ref<V>(self: &Rc<Self>) -> &Rc<TypeView<Self, V>>
     where
         V: ?Sized,

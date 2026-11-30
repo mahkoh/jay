@@ -199,7 +199,7 @@ pub struct ScreenshotArgs {
 pub struct RunArgs {
     /// The backends to try.
     ///
-    /// By default, jay will try to start the available backends in this order: x11,metal.
+    /// By default, jay will try to start the available backends in this order: wayland,metal.
     /// The first backend that can be started will be used.
     ///
     /// Using this option, you can change which backends will be tried and change the order in
@@ -239,7 +239,7 @@ pub struct SeatTestArgs {
 
 #[derive(ValueEnum, Debug, Copy, Clone, Hash, Eq, PartialEq)]
 pub enum CliBackend {
-    X11,
+    Wayland,
     Metal,
     Headless,
 }

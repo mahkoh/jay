@@ -52,8 +52,8 @@ The format is one `KEY=value` assignment per line:
 
 `HOME`
 : Used as a fallback for several paths: the configuration directory
-  (`$HOME/.config/jay`) when `XDG_CONFIG_HOME` is not set, the default cursor
-  search path, and the X authority file (`$HOME/.Xauthority`).
+  (`$HOME/.config/jay`) when `XDG_CONFIG_HOME` is not set, and the default
+  cursor search path.
 
 `XDG_CONFIG_HOME`
 : Location of the configuration directory. Jay loads its config from
@@ -99,17 +99,17 @@ compositor.
 : Colon-separated list of directories to search for cursor themes. Defaults to
   `~/.icons:/usr/share/icons:/usr/share/pixmaps:/usr/X11R6/lib/X11/icons`.
 
-## Running nested inside an X server
+## Running nested inside a Wayland compositor
 
-When Jay runs as a window inside an existing X session (the X backend), it
-connects to that X server using:
+When Jay runs as a window inside an existing Wayland session (the Wayland
+backend), it connects to that compositor using:
 
-`DISPLAY`
-: The X server to connect to (for example `:0`).
+`WAYLAND_DISPLAY`
+: Name of the Wayland socket of the compositor to connect to (for example
+  `wayland-0`).
 
-`XAUTHORITY`
-: Path to the X authority file used to authenticate with that X server. Falls
-  back to `$HOME/.Xauthority`.
+`XDG_RUNTIME_DIR`
+: Directory that contains the socket.
 
 ## Command-line tools
 

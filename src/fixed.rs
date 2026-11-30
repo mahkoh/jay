@@ -36,10 +36,6 @@ impl Fixed {
         self.0 as f32 / 256.0
     }
 
-    pub fn from_1616(i: i32) -> Self {
-        Self(i >> 8)
-    }
-
     pub fn to_int(self) -> i32 {
         self.0 >> 8
     }

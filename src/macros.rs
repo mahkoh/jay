@@ -13,9 +13,16 @@ macro_rules! efrom {
 
 macro_rules! usr_object_base {
     ($self:ident = $oname:ident = $iname:ident; version = $version:expr;) => {
+        usr_object_base! {
+            $self = $oname = $iname;
+            id = $self.id;
+            version = $version;
+        }
+    };
+    ($self:ident = $oname:ty = $iname:ident; id = $id:expr; version = $version:expr;) => {
         impl crate::wl_usr::usr_object::UsrObjectBase for $oname {
             fn id(&$self) -> crate::wire::ObjectId {
-                $self.id.into()
+                $id.into()
             }
 
             fn version(&$self) -> crate::object::Version {
@@ -27,7 +34,7 @@ macro_rules! usr_object_base {
                 event: u32,
                 parser: crate::utils::buffd::MsgParser<'_, '_>,
             ) -> Result<(), crate::object::EventHandlingError> {
-                let id = $self.id.into();
+                let id = $id.into();
                 let version = $version;
                 $self.handle_event_impl(id, version, event, parser)
             }

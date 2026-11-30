@@ -241,7 +241,6 @@ declare_str!(HOME);
 declare_str!(JAY_LOG_LEVEL);
 declare_str!(JAY_PRIME_METHODS);
 declare_str!(WAYLAND_DISPLAY);
-declare_str!(XAUTHORITY);
 declare_str!(XCURSOR_PATH);
 declare_str!(XCURSOR_SIZE);
 declare_str!(XCURSOR_THEME);
