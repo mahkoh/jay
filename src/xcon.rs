@@ -1,7 +1,5 @@
 use crate::async_engine::Phase;
 use crate::async_engine::SpawnedFuture;
-use crate::env::DISPLAY;
-use crate::io_uring::IoUringError;
 use crate::state::State;
 use crate::utils::bhash::BHashMap;
 use crate::utils::buf::DynamicBuf;
@@ -39,21 +37,14 @@ pub use crate::xcon::wire_type::Message;
 pub use crate::xcon::wire_type::Request;
 use crate::xcon::wire_type::SendEvent;
 pub use crate::xcon::wire_type::XEvent;
-use crate::xcon::xauthority::LOCAL;
-use crate::xcon::xauthority::MIT_MAGIC_COOKIE;
-use crate::xcon::xauthority::XAuthority;
 use bstr::BString;
 use bstr::ByteSlice;
-use jay_algorithms::oserror::OsError;
-use jay_algorithms::oserror::OsErrorExt2;
 use std::any::TypeId;
 use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::fmt::Debug;
-use std::io::Write;
 use std::mem;
-use std::mem::MaybeUninit;
 use std::ops::Deref;
 use std::ops::DerefMut;
 use std::pin::Pin;
@@ -65,7 +56,6 @@ use std::task::Poll;
 use std::task::Waker;
 use thiserror::Error;
 use uapi::OwnedFd;
-use uapi::c;
 
 pub mod consts;
 mod formatter;
@@ -73,7 +63,6 @@ mod incoming;
 mod outgoing;
 mod parser;
 mod wire_type;
-mod xauthority;
 
 #[derive(Debug, Error)]
 pub enum XconError {
@@ -81,22 +70,6 @@ pub enum XconError {
     UnexpectedEof,
     #[error("Buffer slice is not properly aligned")]
     UnalignedSlice,
-    #[error("Neither XAUTHORITY nor HOME is set")]
-    HomeNotSet,
-    #[error("Could not read Xauthority file")]
-    ReadXAuthority(#[source] std::io::Error),
-    #[error("Display field in Xauthority could not be parsed")]
-    InvalidAuthorityDisplay,
-    #[error("The DISPLAY is not set")]
-    DisplayNotSet,
-    #[error("DISPLAY contains an invalid value")]
-    InvalidDisplayFormat,
-    #[error("Could not create a unix socket")]
-    CreateSocket(#[source] OsError),
-    #[error("Could not connect to Xserver")]
-    ConnectSocket(#[source] IoUringError),
-    #[error("Could not retrive the hostname")]
-    Hostname(#[source] OsError),
     #[error("Server did not send enough fds")]
     NotEnoughFds,
     #[error("Server rejected our connection attempt: {0}")]
@@ -125,6 +98,7 @@ pub enum XconError {
     QueryExtension(BString, #[source] Box<XconError>),
     #[error("All available xids have been used")]
     XidExhausted,
+    #[expect(unused)]
     #[error("Enum contains an unknown variant")]
     UnknownEnumVariant,
     #[error("Could not query the render pict formats")]
@@ -400,48 +374,6 @@ impl Xcon {
         let id = self.xid_next.get();
         self.xid_next.set(id + self.xid_inc);
         Ok(id)
-    }
-
-    pub async fn connect(state: &Rc<State>) -> Result<Rc<Self>, XconError> {
-        let authority = XAuthority::load().unwrap_or_else(|e| {
-            log::warn!(
-                "Could not parse Xauthority file. Proceeding without authorization: {}",
-                ErrorFmt(e)
-            );
-            vec![]
-        });
-        let display = parse_display()?;
-        let mut addr = c::sockaddr_un {
-            sun_family: c::AF_UNIX as _,
-            ..uapi::pod_zeroed()
-        };
-        {
-            let mut path = uapi::as_bytes_mut(&mut addr.sun_path[..]);
-            let _ = write!(path, "/tmp/.X11-unix/X{display}");
-        }
-        let fd = uapi::socket(c::AF_UNIX, c::SOCK_STREAM | c::SOCK_CLOEXEC, 0)
-            .map(Rc::new)
-            .map_os_err(XconError::CreateSocket)?;
-        if let Err(e) = state.ring.connect(&fd, &addr).await {
-            return Err(XconError::ConnectSocket(e));
-        }
-        let mut hnbuf = [MaybeUninit::<u8>::uninit(); 256];
-        let hn = uapi::gethostname(&mut hnbuf[..])
-            .map(|hn| hn.to_bytes())
-            .map_os_err(XconError::Hostname)?;
-        let (auth_method, auth_value) = 'auth: {
-            for auth in &authority {
-                if auth.display == display
-                    && auth.family == LOCAL
-                    && auth.host == hn
-                    && auth.method == MIT_MAGIC_COOKIE
-                {
-                    break 'auth (&auth.method[..], &auth.value[..]);
-                }
-            }
-            (&[], &[])
-        };
-        Self::connect_to_fd(state, &fd, auth_method, auth_value).await
     }
 
     pub async fn connect_to_fd(
@@ -922,19 +854,6 @@ impl XconData {
         self.extensions.set(Some(ed.clone()));
         Ok(ed)
     }
-}
-
-fn parse_display() -> Result<u32, XconError> {
-    let Some(display) = *DISPLAY else {
-        return Err(XconError::DisplayNotSet);
-    };
-    let Some(num) = display.strip_prefix(":") else {
-        return Err(XconError::InvalidDisplayFormat);
-    };
-    let Ok(num) = num.parse() else {
-        return Err(XconError::InvalidDisplayFormat);
-    };
-    Ok(num)
 }
 
 pub unsafe trait PropertyType {}

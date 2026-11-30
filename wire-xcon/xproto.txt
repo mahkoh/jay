@@ -218,21 +218,6 @@ request PutImage = 72 (
     @align 4,
 );
 
-request CreateCursor = 93 (
-    @pad 1,
-    cid: u32,
-    source: u32,
-    mask: u32,
-    fore_red: u16,
-    fore_green: u16,
-    fore_blue: u16,
-    back_red: u16,
-    back_green: u16,
-    back_blue: u16,
-    x: u16,
-    y: u16,
-);
-
 request ChangeProperty = 18 (
     mode: u8,
     window: u32,

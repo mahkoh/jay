@@ -131,10 +131,10 @@ Start the compositor.
 Optionally specify which backends to try (comma-separated, tried in order):
 
 ```shell
-~$ jay run --backends wayland,x11,metal,headless
+~$ jay run --backends wayland,metal,headless
 ```
 
-The default order is `wayland,x11,metal`. The first backend that can be started is
+The default order is `wayland,metal`. The first backend that can be started is
 used. `metal` is the native DRM/KMS backend for bare-metal sessions.
 
 ### `jay quit`
