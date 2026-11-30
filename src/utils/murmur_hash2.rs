@@ -1,7 +1,6 @@
 #[cfg(test)]
 mod tests;
 
-#[cfg_attr(not(test), expect(unused))]
 pub fn murmur_hash2(data: &[u8], seed: u32) -> u32 {
     const M: u32 = 0x5bd1e995;
     const R: u32 = 24;

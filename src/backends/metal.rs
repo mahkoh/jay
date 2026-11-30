@@ -60,9 +60,6 @@ use crate::libinput::device::RegisteredDevice;
 use crate::logind::LogindError;
 use crate::logind::Session;
 use crate::state::State;
-use crate::udev::Udev;
-use crate::udev::UdevError;
-use crate::udev::UdevMonitor;
 use crate::utils::bitflags::BitflagsExt;
 use crate::utils::clonecell::CloneCell;
 use crate::utils::copyhashmap::CopyHashMap;
@@ -73,6 +70,8 @@ use crate::utils::liveness::Liveness;
 use crate::utils::numcell::NumCell;
 use crate::utils::smallmap::SmallMap;
 use crate::utils::syncqueue::SyncQueue;
+use crate::utils::udev::UdevError;
+use crate::utils::udev::monitor::udev_monitor;
 use crate::video::allocator::AllocatorError;
 use crate::video::drm::DrmError;
 use bstr::ByteSlice;
@@ -160,9 +159,6 @@ pub enum MetalError {
 #[derive(GetLiveness)]
 pub struct MetalBackend {
     state: Rc<State>,
-    udev: Rc<Udev>,
-    monitor: Rc<UdevMonitor>,
-    monitor_fd: Rc<OwnedFd>,
     libinput: Rc<LibInput>,
     libinput_fd: Rc<OwnedFd>,
     device_holder: Rc<DeviceHolder>,
@@ -183,10 +179,12 @@ impl Debug for MetalBackend {
 
 impl MetalBackend {
     async fn run(self: Rc<Self>) -> Result<(), MetalError> {
-        let _monitor = self
-            .state
-            .eng
-            .spawn("monitor devices", self.clone().monitor_devices());
+        let _monitor = udev_monitor(
+            &self.state.eng,
+            &self.state.ring,
+            &[b"input", b"drm"],
+            self.clone(),
+        )?;
         let _events = self.state.eng.spawn(
             "handle libinput events",
             self.clone().handle_libinput_events(),
@@ -315,19 +313,10 @@ pub async fn create(state: &Rc<State>) -> Result<Rc<MetalBackend>, MetalError> {
         pending_drm_devices: Default::default(),
         num_pending_devices: Default::default(),
     });
-    let udev = Rc::new(Udev::new()?);
-    let monitor = Rc::new(udev.create_monitor()?);
-    monitor.add_match_subsystem_devtype(Some(b"input"), None)?;
-    monitor.add_match_subsystem_devtype(Some(b"drm"), None)?;
-    monitor.enable_receiving()?;
     let libinput = Rc::new(LibInput::new(device_holder.clone())?);
-    let monitor_fd = dup_fd(monitor.fd())?;
     let libinput_fd = dup_fd(libinput.fd())?;
     let metal = Rc::new(MetalBackend {
         state: state.clone(),
-        udev,
-        monitor,
-        monitor_fd,
         libinput,
         libinput_fd,
         device_holder,

@@ -14,16 +14,6 @@ pub static TARGET: Target = Target {
             dirents: &[
                 //
                 Ent {
-                    name: "monitor_fd",
-                    camel: "MonitorFd",
-                    ty: EntTy::Reg,
-                    opt: false,
-                    other: false,
-                    no_timeout: false,
-                    inherited: false,
-                    predefined_key: None,
-                },
-                Ent {
                     name: "libinput_fd",
                     camel: "LibinputFd",
                     ty: EntTy::Reg,
@@ -105,9 +95,9 @@ pub static TARGET: Target = Target {
                 },
             ],
             phf: PhfMap {
-                key: 13602613931321407558,
-                disps: &[(0, 0), (7, 7)],
-                map: &[3, 4, 8, 0, 2, 7, 5, 1, 6],
+                key: 11298337290900252840,
+                disps: &[(1, 0), (1, 4)],
+                map: &[5, 3, 0, 1, 4, 7, 6, 2],
             },
         },
         Dir {

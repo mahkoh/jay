@@ -16,7 +16,6 @@ use uapi::c;
 mod tests;
 
 impl IoUring {
-    #[cfg_attr(not(test), expect(unused))]
     pub async fn peekmsg(&self, fd: &Rc<OwnedFd>) -> Result<usize, IoUringError> {
         self.ring.check_destroyed()?;
         let id = self.ring.id();

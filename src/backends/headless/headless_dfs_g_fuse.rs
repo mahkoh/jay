@@ -1,7 +1,6 @@
 /*
 dir backend {
     @inherit dfs_backend,
-    monitor_fd: reg,
     render_device: reg,
     devs: view (key = 0),
 }
@@ -43,10 +42,6 @@ impl dfs_backend::Dir for HeadlessBackend {
 
 impl backend::Dir for HeadlessBackend {
     type ViewDevs = DevTDir<DrmDevs>;
-
-    fn read_monitor_fd(&self, buf: &mut String, ctx: &StrCtx<'_>) {
-        self.monitor_fd.raw().str_fmt(buf, ctx);
-    }
 
     fn read_render_device(&self, buf: &mut String, ctx: &StrCtx<'_>) {
         self.render_device.get().map(|v| v.raw()).str_fmt(buf, ctx);

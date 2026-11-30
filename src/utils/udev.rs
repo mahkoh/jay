@@ -106,7 +106,6 @@ impl UdevDevice {
         Ok(dev)
     }
 
-    #[expect(unused)]
     pub fn from_devnum(devnum: c::dev_t) -> Result<Self, UdevError> {
         let major = uapi::major(devnum);
         let minor = uapi::minor(devnum);
@@ -160,27 +159,22 @@ impl UdevDevice {
         Ustr::from_os_str(self.syspath.as_path_with_nul().file_name().unwrap()).unwrap()
     }
 
-    #[expect(unused)]
     pub fn syspath(&self) -> &Ustr {
         &self.syspath
     }
 
-    #[expect(unused)]
     pub fn devnode(&self) -> Option<&Ustr> {
         self.devnode.as_deref()
     }
 
-    #[expect(unused)]
     pub fn subsystem(&self) -> Option<&Ustr> {
         self.subsystem.as_deref()
     }
 
-    #[expect(unused)]
     pub fn devnum(&self) -> c::dev_t {
         self.devnum
     }
 
-    #[expect(unused)]
     pub fn parent(&self) -> Option<UdevDevice> {
         let mut path = self.syspath().as_path();
         loop {
@@ -191,22 +185,18 @@ impl UdevDevice {
         }
     }
 
-    #[expect(unused)]
     pub fn is_initialized(&self) -> bool {
         self.initialized
     }
 
-    #[expect(unused)]
     pub fn vendor(&self) -> Option<&Ustr> {
         self.vendor.as_deref()
     }
 
-    #[expect(unused)]
     pub fn model(&self) -> Option<&Ustr> {
         self.model.as_deref()
     }
 
-    #[expect(unused)]
     pub fn pci_id(&self) -> Option<&Ustr> {
         self.pci_id.as_deref()
     }

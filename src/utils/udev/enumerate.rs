@@ -5,7 +5,6 @@ use jay_algorithms::oserror::OsErrorExt2;
 use uapi::AsUstr;
 use uapi::c;
 
-#[expect(unused)]
 pub fn udev_enumerate(subsystems: &[&[u8]]) -> Result<Vec<UdevDevice>, UdevError> {
     let mut devices = vec![];
     for &subsystem in subsystems {

@@ -56,7 +56,6 @@ struct Shared {
     ring: Rc<IoUring>,
 }
 
-#[expect(unused)]
 pub fn udev_monitor(
     eng: &Rc<AsyncEngine>,
     ring: &Rc<IoUring>,

@@ -6,19 +6,11 @@ use crate::backend::DrmDeviceId;
 use crate::backend::DrmEvent;
 use crate::backends::headless::HeadlessBackendError::CreateDrm;
 use crate::backends::headless::HeadlessBackendError::GetDrmNodes;
-use crate::backends::headless::HeadlessBackendError::MonitorFdFailed;
-use crate::backends::headless::HeadlessBackendError::MonitorFdReadable;
 use crate::backends::headless::HeadlessBackendError::NoDrmNodes;
 use crate::backends::headless::HeadlessBackendError::OpenDrmNode;
 use crate::gfx_api::GfxApi;
 use crate::gfx_api::GfxContext;
-use crate::io_uring::IoUringError;
 use crate::state::State;
-use crate::udev::Udev;
-use crate::udev::UdevDevice;
-use crate::udev::UdevError;
-use crate::udev::UdevMonitor;
-use crate::utils::bitflags::BitflagsExt;
 use crate::utils::clonecell::CloneCell;
 use crate::utils::copyhashmap::CopyHashMap;
 use crate::utils::errorfmt::ErrorFmt;
@@ -28,28 +20,27 @@ use crate::utils::liveness::Liveness;
 use crate::utils::major_minor::MajorMinor;
 use crate::utils::major_minor::major_minor;
 use crate::utils::on_change::OnChange;
+use crate::utils::udev::UdevDevice;
+use crate::utils::udev::UdevError;
+use crate::utils::udev::enumerate::udev_enumerate;
+use crate::utils::udev::monitor::UdevAction;
+use crate::utils::udev::monitor::UdevMonitorOwner;
+use crate::utils::udev::monitor::udev_monitor;
 use crate::video::drm::Drm;
 use crate::video::drm::DrmError;
 use crate::video::drm::DrmVersion;
 use crate::video::drm::NodeType;
 use crate::video::drm::get_drm_nodes_from_dev;
-use HeadlessBackendError::AddUdevSubsystemMatch;
-use HeadlessBackendError::CreateUdev;
-use HeadlessBackendError::CreateUdevEnumerator;
 use HeadlessBackendError::CreateUdevMonitor;
-use HeadlessBackendError::DupUdevMonitorFd;
-use HeadlessBackendError::EnableUdevReceiving;
-use HeadlessBackendError::GetUdevEntry;
-use HeadlessBackendError::ScanUdevDevices;
+use HeadlessBackendError::EnumerateUdevDevices;
 use jay_algorithms::oserror::OsError;
 use jay_algorithms::oserror::OsErrorExt2;
 use jay_proc::GetLiveness;
 use std::cell::Cell;
 use std::error::Error;
+use std::future::pending;
 use std::rc::Rc;
 use thiserror::Error;
-use uapi::AsUstr;
-use uapi::OwnedFd;
 use uapi::c;
 use uapi::c::dev_t;
 
@@ -57,22 +48,10 @@ mod headless_dfs_g_fuse;
 
 #[derive(Debug, Error)]
 pub enum HeadlessBackendError {
-    #[error("Could not create a udev instance")]
-    CreateUdev(#[source] UdevError),
     #[error("Could not create a udev monitor")]
     CreateUdevMonitor(#[source] UdevError),
-    #[error("Could not add a udev subsystem match")]
-    AddUdevSubsystemMatch(#[source] UdevError),
-    #[error("Could not enable udev receiving")]
-    EnableUdevReceiving(#[source] UdevError),
-    #[error("Could not dup udev monitor fd")]
-    DupUdevMonitorFd(#[source] OsError),
-    #[error("Could not create a udev enumerator")]
-    CreateUdevEnumerator(#[source] UdevError),
-    #[error("Could not scan udev device")]
-    ScanUdevDevices(#[source] UdevError),
-    #[error("Could not get udev entry")]
-    GetUdevEntry(#[source] UdevError),
+    #[error("Could not enumerate udev devices")]
+    EnumerateUdevDevices(#[source] UdevError),
     #[error("Could not determine DRM nodes of device")]
     GetDrmNodes(#[source] OsError),
     #[error("Device has no DRM nodes")]
@@ -81,18 +60,11 @@ pub enum HeadlessBackendError {
     OpenDrmNode(#[source] OsError),
     #[error("Could not create Drm object")]
     CreateDrm(#[source] DrmError),
-    #[error("Could not wait for monitor FD to become readable")]
-    MonitorFdReadable(#[source] IoUringError),
-    #[error("The monitor FD failed")]
-    MonitorFdFailed,
 }
 
 #[derive(GetLiveness)]
 pub struct HeadlessBackend {
     state: Rc<State>,
-    udev: Rc<Udev>,
-    monitor: Rc<UdevMonitor>,
-    monitor_fd: Rc<OwnedFd>,
     devs: CopyHashMap<dev_t, Rc<HeadlessDrmDevice>>,
     render_device: Cell<Option<DrmDeviceId>>,
     liveness: Liveness,
@@ -113,20 +85,8 @@ struct HeadlessDrmDevice {
 const DRM: &[u8] = b"drm";
 
 pub async fn create(state: &Rc<State>) -> Result<Rc<HeadlessBackend>, HeadlessBackendError> {
-    let udev = Rc::new(Udev::new().map_err(CreateUdev)?);
-    let monitor = Rc::new(udev.create_monitor().map_err(CreateUdevMonitor)?);
-    monitor
-        .add_match_subsystem_devtype(Some(DRM), None)
-        .map_err(AddUdevSubsystemMatch)?;
-    monitor.enable_receiving().map_err(EnableUdevReceiving)?;
-    let monitor_fd = uapi::fcntl_dupfd_cloexec(monitor.fd(), 0)
-        .map(Rc::new)
-        .map_os_err(DupUdevMonitorFd)?;
     Ok(Rc::new(HeadlessBackend {
         state: state.clone(),
-        udev,
-        monitor,
-        monitor_fd,
         devs: Default::default(),
         render_device: Default::default(),
         liveness: Default::default(),
@@ -165,45 +125,29 @@ fn is_primary_node(n: &[u8]) -> bool {
     }
 }
 
+impl UdevMonitorOwner for HeadlessBackend {
+    fn event(self: Rc<Self>, device: UdevDevice, action: UdevAction) {
+        if action == UdevAction::Add {
+            self.handle_device_add(device);
+        }
+    }
+}
+
 impl HeadlessBackend {
     async fn run(self: Rc<Self>) -> Result<(), HeadlessBackendError> {
         if let Some(acceptor) = self.state.acceptor.get() {
             println!("WAYLAND_DISPLAY={}", acceptor.socket_name());
         }
-        let mut enumerate = self.udev.create_enumerate().map_err(CreateUdevEnumerator)?;
-        enumerate
-            .add_match_subsystem(DRM)
-            .map_err(AddUdevSubsystemMatch)?;
-        enumerate.scan_devices().map_err(ScanUdevDevices)?;
-        let mut entry_opt = enumerate.get_list_entry().map_err(GetUdevEntry)?;
-        while let Some(entry) = entry_opt.take() {
-            if let Ok(dev) = self.udev.create_device_from_syspath(entry.name()) {
-                self.handle_device_add(dev);
-            }
-            entry_opt = entry.next();
+        let _monitor = udev_monitor(&self.state.eng, &self.state.ring, &[DRM], self.clone())
+            .map_err(CreateUdevMonitor)?;
+        for dev in udev_enumerate(&[DRM]).map_err(EnumerateUdevDevices)? {
+            self.handle_device_add(dev);
         }
         self.state
             .backend_events
             .push(BackendEvent::DevicesEnumerated);
         self.state.set_backend_idle(false);
-        loop {
-            let res = self
-                .state
-                .ring
-                .readable(&self.monitor_fd)
-                .await
-                .map_err(MonitorFdReadable)?;
-            if res.intersects(c::POLLERR | c::POLLHUP) {
-                return Err(MonitorFdFailed);
-            }
-            while let Some(dev) = self.monitor.receive_device() {
-                if let Some(action) = dev.action()
-                    && action.as_ustr() == "add"
-                {
-                    self.handle_device_add(dev);
-                }
-            }
-        }
+        pending().await
     }
 
     fn handle_device_add(self: &Rc<Self>, dev: UdevDevice) {
@@ -218,13 +162,10 @@ impl HeadlessBackend {
         let Some(subsystem) = dev.subsystem() else {
             return Ok(());
         };
-        if subsystem.as_ustr() != DRM {
+        if subsystem.as_bytes() != DRM {
             return Ok(());
         }
-        let Some(sysname) = dev.sysname() else {
-            return Ok(());
-        };
-        if !is_primary_node(sysname.to_bytes()) {
+        if !is_primary_node(dev.sysname()) {
             return Ok(());
         }
         let devnum = dev.devnum();

@@ -9,12 +9,14 @@ use crate::backends::metal::video::MetalDrmDeviceData;
 use crate::backends::metal::video::PendingDrmDevice;
 use crate::dbus::DbusError;
 use crate::dbus::TRUE;
-use crate::udev::UdevDevice;
-use crate::utils::bitflags::BitflagsExt;
 use crate::utils::cell_ext::CellExt;
 use crate::utils::errorfmt::ErrorFmt;
 use crate::utils::nonblock::set_block;
 use crate::utils::nonblock::set_nonblock;
+use crate::utils::udev::UdevDevice;
+use crate::utils::udev::enumerate::udev_enumerate;
+use crate::utils::udev::monitor::UdevAction;
+use crate::utils::udev::monitor::UdevMonitorOwner;
 use crate::video::drm::DrmMaster;
 use crate::wire_dbus::org::freedesktop::login1::session::PauseDevice;
 use crate::wire_dbus::org::freedesktop::login1::session::ResumeDevice;
@@ -38,35 +40,16 @@ fn is_primary_node(n: &[u8]) -> bool {
     }
 }
 
-impl MetalBackend {
-    pub async fn monitor_devices(self: Rc<Self>) {
-        loop {
-            match self.state.ring.readable(&self.monitor_fd).await {
-                Err(e) => {
-                    log::error!(
-                        "Cannot wait for udev_monitor to become readable: {}",
-                        ErrorFmt(e)
-                    );
-                    break;
-                }
-                Ok(n) if n.intersects(c::POLLERR | c::POLLHUP) => {
-                    log::error!("udev_monitor fd is in an error state");
-                    break;
-                }
-                _ => {}
-            }
-            while let Some(dev) = self.monitor.receive_device() {
-                let Some(action) = dev.action() else { continue };
-                match action.to_bytes() {
-                    b"add" => self.handle_device_add(dev),
-                    b"change" => self.handle_device_change(dev),
-                    _ => None,
-                };
-            }
-        }
-        log::error!("Monitor task exited. Future hotplug events will be ignored.");
+impl UdevMonitorOwner for MetalBackend {
+    fn event(self: Rc<Self>, device: UdevDevice, action: UdevAction) {
+        match action {
+            UdevAction::Add => self.handle_device_add(device),
+            UdevAction::Change => self.handle_device_change(device),
+        };
     }
+}
 
+impl MetalBackend {
     pub fn handle_device_pause(self: &Rc<Self>, pause: PauseDevice<'_>) {
         if pause.ty == "pause" {
             self.session.device_paused(pause.major, pause.minor);
@@ -186,7 +169,7 @@ impl MetalBackend {
 
     fn handle_device_add(self: &Rc<Self>, dev: UdevDevice) -> Option<()> {
         let ss = dev.subsystem()?;
-        match ss.to_bytes() {
+        match ss.as_bytes() {
             INPUT => self.handle_input_device_add(dev),
             DRM => self.handle_drm_add(dev),
             _ => None,
@@ -194,25 +177,22 @@ impl MetalBackend {
     }
 
     fn handle_input_device_add(self: &Rc<Self>, dev: UdevDevice) -> Option<()> {
-        let sysname = dev.sysname()?;
-        if sysname.to_bytes().starts_with(EVENT) {
+        if dev.sysname().starts_with(EVENT) {
             self.add_input_device(&dev);
         }
         None
     }
 
     fn handle_drm_add(self: &Rc<Self>, dev: UdevDevice) -> Option<()> {
-        let sysname = dev.sysname()?;
-        if !is_primary_node(sysname.to_bytes()) {
+        if !is_primary_node(dev.sysname()) {
             return None;
         }
         let devnum = dev.devnum();
-        let devnode = dev.devnode()?;
+        let devnode = dev.devnode()?.as_c_str().ok()?;
         let id = self.state.drm_dev_ids.next();
         let model = dev
             .parent()
-            .ok()
-            .and_then(|dev| dev.model().map(|s| s.to_string_lossy().into_owned()));
+            .and_then(|dev| dev.model().map(|s| s.display().to_string()));
         log::info!(
             "Device added: {} ({})",
             devnode.to_bytes().as_bstr(),
@@ -273,24 +253,16 @@ impl MetalBackend {
 
     fn handle_device_change(self: &Rc<Self>, dev: UdevDevice) -> Option<()> {
         let ss = dev.subsystem()?;
-        log::info!("Device changed: {}", dev.devnode()?.to_bytes().as_bstr());
-        match ss.to_bytes() {
+        log::info!("Device changed: {}", dev.devnode()?.as_bytes().as_bstr());
+        match ss.as_bytes() {
             DRM => self.handle_drm_change(dev),
             _ => None,
         }
     }
 
     pub fn enumerate_devices(self: &Rc<Self>) -> Result<(), MetalError> {
-        let mut enumerate = self.udev.create_enumerate()?;
-        enumerate.add_match_subsystem(INPUT)?;
-        enumerate.add_match_subsystem(DRM)?;
-        enumerate.scan_devices()?;
-        let mut entry_opt = enumerate.get_list_entry()?;
-        while let Some(entry) = entry_opt.take() {
-            if let Ok(dev) = self.udev.create_device_from_syspath(entry.name()) {
-                self.handle_device_add(dev);
-            }
-            entry_opt = entry.next();
+        for dev in udev_enumerate(&[INPUT, DRM])? {
+            self.handle_device_add(dev);
         }
         Ok(())
     }
@@ -302,9 +274,9 @@ impl MetalBackend {
         let slf = self.clone();
         let device_id = self.state.input_device_ids.next();
         let devnum = dev.devnum();
-        let devnode = dev.devnode()?;
-        let sysname = dev.sysname()?;
-        let syspath = dev.syspath()?;
+        let devnode = dev.devnode()?.as_c_str().ok()?;
+        let sysname = dev.sysname().as_c_str().ok()?;
+        let syspath = dev.syspath().as_c_str().ok()?;
         log::info!("Device added: {}", devnode.to_bytes().as_bstr());
         let mut slots = self.device_holder.input_devices.borrow_mut();
         let slot = 'slot: {
