@@ -36,7 +36,7 @@ list and must be updated when adding a new chapter. Chapter-to-topic mapping:
 | `counters-and-triggers.md` | Counters (`inc-counter`/`dec-counter`/`set-counter`) and `[[triggers]]`, `max-trigger-depth` |
 | `screen-sharing.md` | Screen sharing via xdg-desktop-portal, PipeWire |
 | `hdr.md` | HDR & color management walkthrough |
-| `environment-variables.md` | Environment variables Jay itself reads (system, cursor, X backend, CLI, `JAY_*` tuning) |
+| `environment-variables.md` | Environment variables Jay itself reads (system, cursor, Wayland backend, X backend, CLI, `JAY_*` tuning) |
 | `control-center.md` | All control center panes (see pane list below) |
 | `cli.md` | All CLI subcommands, JSON output |
 | `tracing.md` | `jay trace`: selecting clients, text output, unique object IDs, dropped messages, `-o` redirection, JSONL record format |

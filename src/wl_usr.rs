@@ -237,7 +237,7 @@ impl UsrCon {
         self.add_object(callback);
     }
 
-    fn request<T: EventFormatter>(self: &Rc<Self>, event: T) {
+    pub fn request<T: EventFormatter>(self: &Rc<Self>, event: T) {
         if self.dead.get() {
             return;
         }

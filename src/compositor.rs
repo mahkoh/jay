@@ -9,6 +9,7 @@ use crate::backends::dummy::DummyBackend;
 use crate::backends::dummy::DummyOutput;
 use crate::backends::headless;
 use crate::backends::metal;
+use crate::backends::wb_backend;
 use crate::backends::x;
 use crate::cli::CliBackend;
 use crate::cli::GlobalArgs;
@@ -745,7 +746,7 @@ async fn create_backend(
     }
     let mut backends = &state.run_args.backends[..];
     if backends.is_empty() {
-        backends = &[CliBackend::X11, CliBackend::Metal];
+        backends = &[CliBackend::Wayland, CliBackend::X11, CliBackend::Metal];
     }
     let mut tried_backends = BHashSet::default();
     for &backend in backends {
@@ -753,6 +754,15 @@ async fn create_backend(
             continue;
         }
         match backend {
+            CliBackend::Wayland => {
+                log::info!("Trying to create wayland backend");
+                match wb_backend::create(state).await {
+                    Ok(b) => return Some(b),
+                    Err(e) => {
+                        log::error!("Could not create wayland backend: {}", ErrorFmt(e));
+                    }
+                }
+            }
             CliBackend::X11 => {
                 log::info!("Trying to create X backend");
                 match x::create(state).await {

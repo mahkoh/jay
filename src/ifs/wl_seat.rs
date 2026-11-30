@@ -191,7 +191,7 @@ use std::rc::Weak;
 use thiserror::Error;
 
 pub const POINTER: u32 = 1;
-const KEYBOARD: u32 = 2;
+pub const KEYBOARD: u32 = 2;
 const TOUCH: u32 = 4;
 
 #[expect(unused)]

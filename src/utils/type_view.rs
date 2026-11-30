@@ -37,7 +37,6 @@ where
 }
 
 pub trait TypeViewExt1 {
-    #[cfg_attr(not(test), expect(unused))]
     fn tv_wrap_ref<V>(&self) -> &TypeView<Self, V>
     where
         V: ?Sized;

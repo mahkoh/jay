@@ -99,6 +99,18 @@ compositor.
 : Colon-separated list of directories to search for cursor themes. Defaults to
   `~/.icons:/usr/share/icons:/usr/share/pixmaps:/usr/X11R6/lib/X11/icons`.
 
+## Running nested inside a Wayland compositor
+
+When Jay runs as a window inside an existing Wayland session (the Wayland
+backend), it connects to that compositor using:
+
+`WAYLAND_DISPLAY`
+: Name of the Wayland socket of the compositor to connect to (for example
+  `wayland-0`).
+
+`XDG_RUNTIME_DIR`
+: Directory that contains the socket.
+
 ## Running nested inside an X server
 
 When Jay runs as a window inside an existing X session (the X backend), it
