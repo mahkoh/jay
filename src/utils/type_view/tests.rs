@@ -5,6 +5,7 @@ use crate::utils::type_view::tv_unwrap_rc_ref;
 use crate::utils::type_view::tv_wrap_weak;
 use std::cell::Cell;
 use std::fmt::Debug;
+use std::ptr;
 use std::rc::Rc;
 use std::rc::Weak;
 
@@ -25,6 +26,11 @@ where
     T: Clone + Debug + PartialEq,
     V: ?Sized,
 {
+    let wrapped: &TypeView<T, V> = t.tv_wrap_ref::<V>();
+    assert_eq!(ptr::from_ref(wrapped).cast::<T>(), ptr::from_ref(&t));
+    assert_eq!(wrapped.tv_unwrap_ref(), &t);
+    assert_eq!(&**wrapped, &t);
+
     let rc = Rc::new(t.clone());
     let ptr = Rc::as_ptr(&rc);
     let weak = Rc::downgrade(&rc);
@@ -140,6 +146,49 @@ fn unwrap_rc_ref_nested() {
     assert_eq!(Rc::as_ptr(rc), ptr);
     assert_eq!(**rc, 5);
     assert_eq!(Rc::strong_count(&outer), 1);
+}
+
+#[test]
+fn wrap_ref() {
+    let t = "hello".to_string();
+    let view: &TypeView<String, MarkerA> = t.tv_wrap_ref::<MarkerA>();
+    assert_eq!(ptr::from_ref(view).cast::<String>(), ptr::from_ref(&t));
+    assert_eq!(view.len(), 5);
+    assert_eq!(view.as_str(), "hello");
+    assert!(ptr::eq(view.tv_unwrap_ref(), &t));
+}
+
+#[test]
+fn wrap_ref_nested() {
+    let t = 5u32;
+    let inner: &TypeView<u32, MarkerA> = t.tv_wrap_ref::<MarkerA>();
+    let outer: &TypeView<TypeView<u32, MarkerA>, MarkerB> = inner.tv_wrap_ref::<MarkerB>();
+    assert_eq!(ptr::from_ref(outer).cast::<u32>(), ptr::from_ref(&t));
+    assert_eq!(***outer, 5);
+    assert!(ptr::eq(outer.tv_unwrap_ref(), inner));
+    assert!(ptr::eq(outer.tv_unwrap_ref().tv_unwrap_ref(), &t));
+}
+
+#[test]
+fn wrap_ref_shares_value() {
+    let t = Cell::new(5u32);
+    let view: &TypeView<Cell<u32>, MarkerA> = t.tv_wrap_ref::<MarkerA>();
+    view.set(6);
+    assert_eq!(t.get(), 6);
+    t.set(7);
+    assert_eq!(view.get(), 7);
+}
+
+#[test]
+fn wrap_ref_rc_contents() {
+    let rc = Rc::new(5u32);
+    let view: &TypeView<u32, MarkerA> = (*rc).tv_wrap_ref::<MarkerA>();
+    assert_eq!(ptr::from_ref(view).cast::<u32>(), Rc::as_ptr(&rc));
+    assert_eq!(**view, 5);
+    assert_eq!(Rc::strong_count(&rc), 1);
+
+    let via_rc: &Rc<TypeView<u32, MarkerA>> = rc.tv_wrap_rc_ref::<MarkerA>();
+    assert!(ptr::eq(view, &**via_rc));
 }
 
 #[test]
