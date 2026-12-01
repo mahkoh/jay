@@ -15,10 +15,12 @@ use crate::backend::InputDevice;
 use crate::backend::InputDeviceAccelProfile;
 use crate::backend::InputDeviceCapability;
 use crate::backend::InputDeviceClickMethod;
+use crate::backend::InputDeviceGroupId;
 use crate::backend::InputDeviceId;
 use crate::backend::InputDeviceScrollMethod;
 use crate::backend::InputEvent;
 use crate::backend::KeyState;
+use crate::backend::Leds;
 use crate::backend::Mode;
 use crate::backend::MonitorInfo;
 use crate::backend::ScanoutFormats;
@@ -39,7 +41,12 @@ use crate::format::XRGB8888;
 use crate::gfx_api::GfxApi;
 use crate::gfx_api::GfxError;
 use crate::ifs::wl_output::OutputId;
+use crate::ifs::wl_seat::tablet::PadButtonState;
 use crate::ifs::wl_seat::tablet::TabletInit;
+use crate::ifs::wl_seat::tablet::TabletPadGroupInit;
+use crate::ifs::wl_seat::tablet::TabletPadInit;
+use crate::ifs::wl_seat::tablet::TabletRingEventSource;
+use crate::ifs::wl_seat::tablet::TabletStripEventSource;
 use crate::ifs::wl_seat::tablet::TabletTool2dChange;
 use crate::ifs::wl_seat::tablet::TabletToolCapability;
 use crate::ifs::wl_seat::tablet::TabletToolChanges;
@@ -61,10 +68,12 @@ use crate::utils::liveness::Liveness;
 use crate::utils::numcell::NumCell;
 use crate::utils::on_change::OnChange;
 use crate::utils::syncqueue::SyncQueue;
+use crate::video::Modifier;
 use crate::video::drm::ConnectorType;
 use crate::video::drm::DrmError;
 use crate::video::drm::DrmVersion;
 use jay_proc::GetLiveness;
+use linearize::StaticCopyMap;
 use std::any::Any;
 use std::cell::Cell;
 use std::cell::RefCell;
@@ -87,6 +96,12 @@ pub struct TestrunSetupOptions {
     pub need_syncobj: bool,
     pub render_node: Option<&'static CStr>,
     pub supports_invalid_modifier: bool,
+    pub no_xrgb8888: bool,
+    pub xrgb8888_write_modifiers: Option<&'static [Modifier]>,
+    pub supports_alpha_modes: bool,
+    pub slow_ram_access: bool,
+    pub defer_shm_uploads: bool,
+    pub render_sync_files: bool,
 }
 
 #[derive(GetLiveness)]
@@ -99,6 +114,7 @@ pub struct TestBackend {
     pub default_mouse: Rc<TestBackendMouse>,
     pub default_kb: Rc<TestBackendKb>,
     render_context_installed: Cell<bool>,
+    gfx_ctx: CloneCell<Option<Rc<TestGfxCtx>>>,
     liveness: Liveness,
 }
 
@@ -128,6 +144,10 @@ impl TestBackend {
             Rc::new(TestDrmDevice {
                 id: state.drm_dev_ids.next(),
                 dev_t: 1234,
+                make_render_device_calls: Default::default(),
+                direct_scanout_set: Default::default(),
+                flip_margin_set: Default::default(),
+                plane_color_pipelines_set: Default::default(),
             })
         });
         let default_connector = Rc::new(TestConnector {
@@ -202,6 +222,7 @@ impl TestBackend {
             default_mouse,
             default_kb,
             render_context_installed: Cell::new(false),
+            gfx_ctx: Default::default(),
             liveness: Default::default(),
         }
     }
@@ -213,6 +234,16 @@ impl TestBackend {
         self.create_render_context(options)?;
         self.render_context_installed.set(true);
         Ok(())
+    }
+
+    pub fn reinstall_render_context(&self, options: TestrunSetupOptions) -> TestResult {
+        self.create_render_context(options)?;
+        self.render_context_installed.set(true);
+        Ok(())
+    }
+
+    pub fn gfx_ctx(&self) -> Option<Rc<TestGfxCtx>> {
+        self.gfx_ctx.get()
     }
 
     pub async fn install_default(&self) -> TestResult {
@@ -240,6 +271,21 @@ impl TestBackend {
             .push(BackendEvent::NewInputDevice(self.default_mouse.clone()));
         self.state.eng.idle().await;
         Ok(())
+    }
+
+    pub fn create_drm_device(&self, dev_t: dev_t) -> Rc<TestDrmDevice> {
+        let dev = Rc::new(TestDrmDevice {
+            id: self.state.drm_dev_ids.next(),
+            dev_t,
+            make_render_device_calls: Default::default(),
+            direct_scanout_set: Default::default(),
+            flip_margin_set: Default::default(),
+            plane_color_pipelines_set: Default::default(),
+        });
+        self.state
+            .backend_events
+            .push(BackendEvent::NewDrmDevice(dev.clone()));
+        dev
     }
 
     pub fn create_tablet(&self, name: &str) -> Rc<TestBackendTablet> {
@@ -273,7 +319,158 @@ impl TestBackend {
         tablet
     }
 
-    fn create_render_context(&self, options: TestrunSetupOptions) -> Result<(), TestBackendError> {
+    pub fn create_touchpad(
+        &self,
+        name: &str,
+        scroll_methods: StaticCopyMap<InputDeviceScrollMethod, bool>,
+    ) -> Rc<TestBackendTouchpad> {
+        let touchpad = Rc::new(TestBackendTouchpad {
+            common: TestInputDeviceCommon {
+                id: self.state.input_device_ids.next(),
+                removed: Default::default(),
+                events: Default::default(),
+                on_change: Default::default(),
+                capabilities: {
+                    let chm = CopyHashMap::new();
+                    chm.set(InputDeviceCapability::Pointer, ());
+                    chm.set(InputDeviceCapability::Gesture, ());
+                    chm
+                },
+                name: Rc::new(name.to_string()),
+                state: self.state.clone(),
+            },
+            scroll_methods,
+            left_handed: Cell::new(false),
+            accel_profile: Cell::new(InputDeviceAccelProfile::Flat),
+            accel_speed: Cell::new(0.0),
+            transform_matrix: Cell::new([[1.0, 0.0], [0.0, 1.0]]),
+            calibration_matrix: Cell::new([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]),
+            tap_enabled: Cell::new(false),
+            drag_enabled: Cell::new(false),
+            drag_lock_enabled: Cell::new(false),
+            natural_scrolling_enabled: Cell::new(false),
+            click_method: Cell::new(InputDeviceClickMethod::None),
+            middle_button_emulation_enabled: Cell::new(false),
+            scroll_method: Cell::new(InputDeviceScrollMethod::NoScroll),
+            scroll_button: Cell::new(None),
+            scroll_button_lock: Cell::new(false),
+            disable_while_typing: Cell::new(false),
+        });
+        self.state
+            .backend_events
+            .push(BackendEvent::NewInputDevice(touchpad.clone()));
+        touchpad
+    }
+
+    pub fn create_tablet_pad(
+        &self,
+        name: &str,
+        group: InputDeviceGroupId,
+    ) -> Rc<TestBackendTabletPad> {
+        let pad = Rc::new(TestBackendTabletPad {
+            common: TestInputDeviceCommon {
+                id: self.state.input_device_ids.next(),
+                removed: Default::default(),
+                events: Default::default(),
+                on_change: Default::default(),
+                capabilities: {
+                    let chm = CopyHashMap::new();
+                    chm.set(InputDeviceCapability::TabletPad, ());
+                    chm
+                },
+                name: Rc::new(name.to_string()),
+                state: self.state.clone(),
+            },
+            init: TabletPadInit {
+                id: self.state.tablet_pad_ids.next(),
+                group,
+                path: format!("/dev/input/{name}"),
+                buttons: 4,
+                strips: 2,
+                rings: 2,
+                dials: 2,
+                groups: vec![
+                    TabletPadGroupInit {
+                        buttons: vec![0, 1],
+                        rings: vec![0],
+                        strips: vec![0],
+                        dials: vec![0],
+                        modes: 3,
+                        mode: 0,
+                    },
+                    TabletPadGroupInit {
+                        buttons: vec![2, 3],
+                        rings: vec![1],
+                        strips: vec![1],
+                        dials: vec![1],
+                        modes: 2,
+                        mode: 1,
+                    },
+                ],
+            },
+        });
+        self.state
+            .backend_events
+            .push(BackendEvent::NewInputDevice(pad.clone()));
+        pad
+    }
+
+    pub fn create_input_device(
+        &self,
+        name: &str,
+        capabilities: &[InputDeviceCapability],
+        tablet_pad: Option<TabletPadInit>,
+    ) -> Rc<TestBackendInputDevice> {
+        let dev = Rc::new(TestBackendInputDevice {
+            common: TestInputDeviceCommon {
+                id: self.state.input_device_ids.next(),
+                removed: Default::default(),
+                events: Default::default(),
+                on_change: Default::default(),
+                capabilities: {
+                    let chm = CopyHashMap::new();
+                    for &cap in capabilities {
+                        chm.set(cap, ());
+                    }
+                    chm
+                },
+                name: Rc::new(name.to_string()),
+                state: self.state.clone(),
+            },
+            tablet_pad,
+            enabled_leds: Cell::new(Leds::none()),
+            accel_speed: Default::default(),
+            tap_enabled: Default::default(),
+            drag_enabled: Default::default(),
+            drag_lock_enabled: Default::default(),
+            natural_scrolling_enabled: Default::default(),
+            click_method: Default::default(),
+            middle_button_emulation_enabled: Default::default(),
+            scroll_method: Default::default(),
+            scroll_button: Default::default(),
+            scroll_button_lock: Default::default(),
+            disable_while_typing: Default::default(),
+            calibration_matrix: Default::default(),
+        });
+        self.state
+            .backend_events
+            .push(BackendEvent::NewInputDevice(dev.clone()));
+        dev
+    }
+
+    pub fn replace_render_context(
+        &self,
+        options: TestrunSetupOptions,
+    ) -> TestResult<Rc<TestGfxCtx>> {
+        let ctx = self.create_render_context(options)?;
+        self.render_context_installed.set(true);
+        Ok(ctx)
+    }
+
+    fn create_render_context(
+        &self,
+        options: TestrunSetupOptions,
+    ) -> Result<Rc<TestGfxCtx>, TestBackendError> {
         let udmabuf = Udmabuf::new()
             .map(Rc::new)
             .map_err(TestBackendError::CreateUdmabuf)?;
@@ -285,8 +482,9 @@ impl TestBackend {
             Ok(ctx) => ctx,
             Err(e) => return Err(TestBackendError::RenderContext(e)),
         };
-        self.state.set_render_ctx(Some(ctx));
-        Ok(())
+        self.gfx_ctx.set(Some(ctx.clone()));
+        self.state.set_render_ctx(Some(ctx.clone()));
+        Ok(ctx)
     }
 }
 
@@ -444,10 +642,10 @@ impl Drop for TestMouseClick {
 
 pub struct TestBackendMouse {
     pub common: TestInputDeviceCommon,
-    transform_matrix: Cell<TransformMatrix>,
-    accel_speed: Cell<f64>,
-    accel_profile: Cell<InputDeviceAccelProfile>,
-    left_handed: Cell<bool>,
+    pub transform_matrix: Cell<TransformMatrix>,
+    pub accel_speed: Cell<f64>,
+    pub accel_profile: Cell<InputDeviceAccelProfile>,
+    pub left_handed: Cell<bool>,
 }
 
 impl TestBackendMouse {
@@ -612,6 +810,178 @@ impl TestBackendKb {
     }
 }
 
+pub struct TestBackendTouchpad {
+    pub common: TestInputDeviceCommon,
+    pub scroll_methods: StaticCopyMap<InputDeviceScrollMethod, bool>,
+    pub left_handed: Cell<bool>,
+    pub accel_profile: Cell<InputDeviceAccelProfile>,
+    pub accel_speed: Cell<f64>,
+    pub transform_matrix: Cell<TransformMatrix>,
+    pub calibration_matrix: Cell<[[f32; 3]; 2]>,
+    pub tap_enabled: Cell<bool>,
+    pub drag_enabled: Cell<bool>,
+    pub drag_lock_enabled: Cell<bool>,
+    pub natural_scrolling_enabled: Cell<bool>,
+    pub click_method: Cell<InputDeviceClickMethod>,
+    pub middle_button_emulation_enabled: Cell<bool>,
+    pub scroll_method: Cell<InputDeviceScrollMethod>,
+    pub scroll_button: Cell<Option<InputEventCode>>,
+    pub scroll_button_lock: Cell<bool>,
+    pub disable_while_typing: Cell<bool>,
+}
+
+impl InputDevice for TestBackendTouchpad {
+    fn id(&self) -> InputDeviceId {
+        self.common.id
+    }
+
+    fn removed(&self) -> bool {
+        self.common.removed.get()
+    }
+
+    fn event(&self) -> Option<InputEvent> {
+        self.common.events.pop()
+    }
+
+    fn on_change(&self, cb: Rc<dyn Fn()>) {
+        self.common.on_change.set(Some(cb));
+    }
+
+    fn grab(&self, _grab: bool) {}
+
+    fn has_capability(&self, cap: InputDeviceCapability) -> bool {
+        self.common.capabilities.contains(&cap)
+    }
+
+    fn left_handed(&self) -> Option<bool> {
+        Some(self.left_handed.get())
+    }
+
+    fn set_left_handed(&self, left_handed: bool) {
+        self.left_handed.set(left_handed);
+    }
+
+    fn accel_profile(&self) -> Option<InputDeviceAccelProfile> {
+        Some(self.accel_profile.get())
+    }
+
+    fn set_accel_profile(&self, profile: InputDeviceAccelProfile) {
+        self.accel_profile.set(profile);
+    }
+
+    fn accel_speed(&self) -> Option<f64> {
+        Some(self.accel_speed.get())
+    }
+
+    fn set_accel_speed(&self, speed: f64) {
+        self.accel_speed.set(speed);
+    }
+
+    fn transform_matrix(&self) -> Option<TransformMatrix> {
+        Some(self.transform_matrix.get())
+    }
+
+    fn set_transform_matrix(&self, matrix: TransformMatrix) {
+        self.transform_matrix.set(matrix);
+    }
+
+    fn calibration_matrix(&self) -> Option<[[f32; 3]; 2]> {
+        Some(self.calibration_matrix.get())
+    }
+
+    fn set_calibration_matrix(&self, m: [[f32; 3]; 2]) {
+        self.calibration_matrix.set(m);
+    }
+
+    fn name(&self) -> Rc<String> {
+        self.common.name.clone()
+    }
+
+    fn tap_enabled(&self) -> Option<bool> {
+        Some(self.tap_enabled.get())
+    }
+
+    fn set_tap_enabled(&self, enabled: bool) {
+        self.tap_enabled.set(enabled);
+    }
+
+    fn drag_enabled(&self) -> Option<bool> {
+        Some(self.drag_enabled.get())
+    }
+
+    fn set_drag_enabled(&self, enabled: bool) {
+        self.drag_enabled.set(enabled);
+    }
+
+    fn drag_lock_enabled(&self) -> Option<bool> {
+        Some(self.drag_lock_enabled.get())
+    }
+
+    fn set_drag_lock_enabled(&self, enabled: bool) {
+        self.drag_lock_enabled.set(enabled);
+    }
+
+    fn natural_scrolling_enabled(&self) -> Option<bool> {
+        Some(self.natural_scrolling_enabled.get())
+    }
+
+    fn set_natural_scrolling_enabled(&self, enabled: bool) {
+        self.natural_scrolling_enabled.set(enabled);
+    }
+
+    fn click_method(&self) -> Option<InputDeviceClickMethod> {
+        Some(self.click_method.get())
+    }
+
+    fn set_click_method(&self, method: InputDeviceClickMethod) {
+        self.click_method.set(method);
+    }
+
+    fn middle_button_emulation_enabled(&self) -> Option<bool> {
+        Some(self.middle_button_emulation_enabled.get())
+    }
+
+    fn set_middle_button_emulation_enabled(&self, enabled: bool) {
+        self.middle_button_emulation_enabled.set(enabled);
+    }
+
+    fn scroll_methods(&self) -> StaticCopyMap<InputDeviceScrollMethod, bool> {
+        self.scroll_methods
+    }
+
+    fn scroll_method(&self) -> Option<InputDeviceScrollMethod> {
+        Some(self.scroll_method.get())
+    }
+
+    fn set_scroll_method(&self, method: InputDeviceScrollMethod) {
+        self.scroll_method.set(method);
+    }
+
+    fn scroll_button(&self) -> Option<InputEventCode> {
+        self.scroll_button.get()
+    }
+
+    fn set_scroll_button(&self, button: Option<InputEventCode>) {
+        self.scroll_button.set(button);
+    }
+
+    fn scroll_button_lock(&self) -> Option<bool> {
+        Some(self.scroll_button_lock.get())
+    }
+
+    fn set_scroll_button_lock(&self, enabled: bool) {
+        self.scroll_button_lock.set(enabled);
+    }
+
+    fn disable_while_typing(&self) -> Option<bool> {
+        Some(self.disable_while_typing.get())
+    }
+
+    fn set_disable_while_typing(&self, enabled: bool) {
+        self.disable_while_typing.set(enabled);
+    }
+}
+
 pub struct TestBackendTablet {
     pub common: TestInputDeviceCommon,
     pub init: TabletInit,
@@ -717,12 +1087,188 @@ impl TestBackendTabletTool {
     }
 }
 
+pub struct TestBackendInputDevice {
+    pub common: TestInputDeviceCommon,
+    pub tablet_pad: Option<TabletPadInit>,
+    pub enabled_leds: Cell<Leds>,
+    pub accel_speed: Cell<Option<f64>>,
+    pub tap_enabled: Cell<Option<bool>>,
+    pub drag_enabled: Cell<Option<bool>>,
+    pub drag_lock_enabled: Cell<Option<bool>>,
+    pub natural_scrolling_enabled: Cell<Option<bool>>,
+    pub click_method: Cell<Option<InputDeviceClickMethod>>,
+    pub middle_button_emulation_enabled: Cell<Option<bool>>,
+    pub scroll_method: Cell<Option<InputDeviceScrollMethod>>,
+    pub scroll_button: Cell<Option<Option<InputEventCode>>>,
+    pub scroll_button_lock: Cell<Option<bool>>,
+    pub disable_while_typing: Cell<Option<bool>>,
+    pub calibration_matrix: Cell<Option<[[f32; 3]; 2]>>,
+}
+
+impl TestBackendInputDevice {
+    pub fn send(&self, event: InputEvent) {
+        self.common.event(event);
+    }
+
+    pub fn now(&self) -> u64 {
+        self.common.state.now_usec()
+    }
+
+    pub fn remove(&self) {
+        self.common.removed.set(true);
+        if let Some(oc) = self.common.on_change.get() {
+            oc();
+        }
+    }
+}
+
+impl TestInputDevice for TestBackendInputDevice {
+    fn common(&self) -> &TestInputDeviceCommon {
+        &self.common
+    }
+
+    fn set_accel_speed(&self, speed: f64) {
+        self.accel_speed.set(Some(speed));
+    }
+
+    fn set_tap_enabled(&self, enabled: bool) {
+        self.tap_enabled.set(Some(enabled));
+    }
+
+    fn set_drag_enabled(&self, enabled: bool) {
+        self.drag_enabled.set(Some(enabled));
+    }
+
+    fn set_drag_lock_enabled(&self, enabled: bool) {
+        self.drag_lock_enabled.set(Some(enabled));
+    }
+
+    fn set_natural_scrolling_enabled(&self, enabled: bool) {
+        self.natural_scrolling_enabled.set(Some(enabled));
+    }
+
+    fn set_click_method(&self, method: InputDeviceClickMethod) {
+        self.click_method.set(Some(method));
+    }
+
+    fn set_middle_button_emulation_enabled(&self, enabled: bool) {
+        self.middle_button_emulation_enabled.set(Some(enabled));
+    }
+
+    fn set_scroll_method(&self, method: InputDeviceScrollMethod) {
+        self.scroll_method.set(Some(method));
+    }
+
+    fn set_scroll_button(&self, button: Option<InputEventCode>) {
+        self.scroll_button.set(Some(button));
+    }
+
+    fn set_scroll_button_lock(&self, enabled: bool) {
+        self.scroll_button_lock.set(Some(enabled));
+    }
+
+    fn set_disable_while_typing(&self, enabled: bool) {
+        self.disable_while_typing.set(Some(enabled));
+    }
+
+    fn set_enabled_leds(&self, leds: Leds) {
+        self.enabled_leds.set(leds);
+    }
+
+    fn set_calibration_matrix(&self, m: [[f32; 3]; 2]) {
+        self.calibration_matrix.set(Some(m));
+    }
+
+    fn tablet_pad_info(&self) -> Option<Box<TabletPadInit>> {
+        self.tablet_pad.clone().map(Box::new)
+    }
+}
+
 impl TestInputDevice for TestBackendTablet {
     fn common(&self) -> &TestInputDeviceCommon {
         &self.common
     }
 
     fn tablet_info(&self) -> Option<Box<TabletInit>> {
+        Some(Box::new(self.init.clone()))
+    }
+}
+
+pub struct TestBackendTabletPad {
+    pub common: TestInputDeviceCommon,
+    pub init: TabletPadInit,
+}
+
+impl TestBackendTabletPad {
+    pub fn event(&self, event: InputEvent) {
+        self.common.event(event);
+    }
+
+    pub fn now_usec(&self) -> u64 {
+        self.common.state.now_usec()
+    }
+
+    pub fn button(&self, button: u32, state: PadButtonState) {
+        self.event(InputEvent::TabletPadButton {
+            time_usec: self.now_usec(),
+            id: self.init.id,
+            button,
+            state,
+        });
+    }
+
+    pub fn mode_switch(&self, group: u32, mode: u32) {
+        self.event(InputEvent::TabletPadModeSwitch {
+            time_usec: self.now_usec(),
+            pad: self.init.id,
+            group,
+            mode,
+        });
+    }
+
+    pub fn ring(&self, ring: u32, source: Option<TabletRingEventSource>, angle: Option<f64>) {
+        self.event(InputEvent::TabletPadRing {
+            time_usec: self.now_usec(),
+            pad: self.init.id,
+            ring,
+            source,
+            angle,
+        });
+    }
+
+    pub fn strip(&self, strip: u32, source: Option<TabletStripEventSource>, position: Option<f64>) {
+        self.event(InputEvent::TabletPadStrip {
+            time_usec: self.now_usec(),
+            pad: self.init.id,
+            strip,
+            source,
+            position,
+        });
+    }
+
+    pub fn dial(&self, dial: u32, value120: i32) {
+        self.event(InputEvent::TabletPadDial {
+            time_usec: self.now_usec(),
+            pad: self.init.id,
+            dial,
+            value120,
+        });
+    }
+
+    pub fn remove(&self) {
+        self.common.removed.set(true);
+        if let Some(oc) = self.common.on_change.get() {
+            oc();
+        }
+    }
+}
+
+impl TestInputDevice for TestBackendTabletPad {
+    fn common(&self) -> &TestInputDeviceCommon {
+        &self.common
+    }
+
+    fn tablet_pad_info(&self) -> Option<Box<TabletPadInit>> {
         Some(Box::new(self.init.clone()))
     }
 }
@@ -766,7 +1312,7 @@ pub struct TestInputDeviceCommon {
 }
 
 impl TestInputDeviceCommon {
-    fn event(&self, e: InputEvent) {
+    pub fn event(&self, e: InputEvent) {
         self.events.push(e);
         if let Some(oc) = self.on_change.get() {
             oc();
@@ -835,6 +1381,18 @@ trait TestInputDevice: InputDevice {
 
     fn tablet_info(&self) -> Option<Box<TabletInit>> {
         None
+    }
+
+    fn tablet_pad_info(&self) -> Option<Box<TabletPadInit>> {
+        None
+    }
+
+    fn set_enabled_leds(&self, leds: Leds) {
+        let _ = leds;
+    }
+
+    fn set_calibration_matrix(&self, m: [[f32; 3]; 2]) {
+        let _ = m;
     }
 }
 
@@ -930,11 +1488,27 @@ impl<T: TestInputDevice> InputDevice for T {
     fn tablet_info(&self) -> Option<Box<TabletInit>> {
         <Self as TestInputDevice>::tablet_info(self)
     }
+
+    fn tablet_pad_info(&self) -> Option<Box<TabletPadInit>> {
+        <Self as TestInputDevice>::tablet_pad_info(self)
+    }
+
+    fn set_enabled_leds(&self, leds: Leds) {
+        <Self as TestInputDevice>::set_enabled_leds(self, leds);
+    }
+
+    fn set_calibration_matrix(&self, m: [[f32; 3]; 2]) {
+        <Self as TestInputDevice>::set_calibration_matrix(self, m);
+    }
 }
 
 pub struct TestDrmDevice {
     id: DrmDeviceId,
     dev_t: dev_t,
+    pub make_render_device_calls: NumCell<u32>,
+    pub direct_scanout_set: Cell<Option<bool>>,
+    pub flip_margin_set: Cell<Option<u64>>,
+    pub plane_color_pipelines_set: Cell<Option<bool>>,
 }
 
 impl BackendDrmDevice for TestDrmDevice {
@@ -955,7 +1529,7 @@ impl BackendDrmDevice for TestDrmDevice {
     }
 
     fn make_render_device(&self) {
-        // nothing
+        self.make_render_device_calls.fetch_add(1);
     }
 
     fn set_gfx_api(&self, api: GfxApi) {
@@ -971,10 +1545,19 @@ impl BackendDrmDevice for TestDrmDevice {
     }
 
     fn set_direct_scanout_enabled(&self, enabled: bool) {
-        let _ = enabled;
+        self.direct_scanout_set.set(Some(enabled));
     }
 
     fn is_render_device(&self) -> bool {
         true
+    }
+
+    fn set_flip_margin(&self, margin: u64) {
+        self.flip_margin_set.set(Some(margin));
+    }
+
+    fn set_use_plane_color_pipelines(&self, use_plane_color_pipelines: bool) {
+        self.plane_color_pipelines_set
+            .set(Some(use_plane_color_pipelines));
     }
 }

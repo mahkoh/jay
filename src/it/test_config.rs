@@ -3,6 +3,7 @@ use crate::ifs::wl_seat::SeatId;
 use crate::it::test_error::TestError;
 use crate::it::test_error::TestResult;
 use crate::tree::OutputNode;
+use crate::utils::asyncevent::AsyncEvent;
 use crate::utils::copyhashmap::CopyHashMap;
 use crate::utils::errorfmt::ErrorFmt;
 use crate::utils::markers::JayHash;
@@ -11,6 +12,7 @@ use crate::utils::stack::Stack;
 use bincode::Options;
 use isnt::std_1::primitive::IsntConstPtrExt;
 use jay_config::_private::ConfigEntry;
+use jay_config::_private::PollableId;
 use jay_config::_private::VERSION;
 use jay_config::_private::WindowCriterionIpc;
 use jay_config::_private::WindowThemeKind;
@@ -24,30 +26,40 @@ use jay_config::JcContainerTarget;
 use jay_config::JcFlattenContainer;
 use jay_config::JcRelativeAxis;
 use jay_config::Workspace;
+use jay_config::client::Client;
+use jay_config::client::ClientMatcher;
 use jay_config::input::InputDevice;
+use jay_config::input::JcFallbackOutputMode;
+use jay_config::input::JcWarpTarget;
 use jay_config::input::LayerDirection;
 use jay_config::input::Seat;
 use jay_config::input::Timeline;
 use jay_config::keyboard::Keymap;
 use jay_config::keyboard::ModifiedKeySym;
+use jay_config::logging::LogLevel;
 use jay_config::theme::Color;
 use jay_config::theme::JcBarPosition;
 use jay_config::theme::JcContainerBorders;
 use jay_config::theme::colors::Colorable;
 use jay_config::theme::sized::BAR_SEPARATOR_WIDTH;
 use jay_config::theme::sized::Resizable;
+use jay_config::timer::Timer;
 use jay_config::video::Connector;
+use jay_config::video::DrmDevice;
 use jay_config::video::Transform;
 use jay_config::window::JcMonoStyle;
+use jay_config::window::JcTileState;
 use jay_config::window::Window;
 use jay_config::window::WindowMatcher;
 use jay_config::window::WindowType;
 use jay_config::workspace::WorkspaceDisplayOrder;
+use jay_config::xwayland::XScalingMode;
 use std::cell::Cell;
 use std::ops::Deref;
 use std::ptr;
 use std::rc::Rc;
 use std::time::Duration;
+use std::time::SystemTime;
 
 pub static TEST_CONFIG_ENTRY: ConfigEntry = ConfigEntry {
     version: VERSION,
@@ -70,6 +82,11 @@ where
         invoked_shortcuts: Default::default(),
         graphics_initialized: Cell::new(false),
         window_matches: Default::default(),
+        client_matches: Default::default(),
+        expired_timers: Default::default(),
+        timer_expired: Default::default(),
+        ready_interests: Default::default(),
+        interest_ready: Default::default(),
     });
     let old = CONFIG.get();
     CONFIG.set(tc.deref());
@@ -143,18 +160,28 @@ unsafe extern "C" fn handle_msg(data: *const u8, msg: *const u8, size: usize) {
         ServerMessage::ConnectorDisconnect { .. } => {}
         ServerMessage::NewConnector { .. } => {}
         ServerMessage::DelConnector { .. } => {}
-        ServerMessage::TimerExpired { .. } => {}
+        ServerMessage::TimerExpired { timer } => {
+            tc.expired_timers.push(timer);
+            tc.timer_expired.trigger();
+        }
         ServerMessage::GraphicsInitialized => tc.graphics_initialized.set(true),
         ServerMessage::Clear => tc.clear(),
         ServerMessage::NewDrmDev { .. } => {}
         ServerMessage::DelDrmDev { .. } => {}
         ServerMessage::Idle => {}
         ServerMessage::DevicesEnumerated => {}
-        ServerMessage::InterestReady { .. } => {}
+        ServerMessage::InterestReady { id, writable, res } => {
+            tc.ready_interests.push(ReadyInterest { id, writable, res });
+            tc.interest_ready.trigger();
+        }
         ServerMessage::Features { .. } => {}
         ServerMessage::SwitchEvent { .. } => {}
-        ServerMessage::ClientMatcherMatched { .. } => {}
-        ServerMessage::ClientMatcherUnmatched { .. } => {}
+        ServerMessage::ClientMatcherMatched { matcher, client } => {
+            tc.client_matches.set(ClientMatch { matcher, client }, ());
+        }
+        ServerMessage::ClientMatcherUnmatched { matcher, client } => {
+            tc.client_matches.remove(&ClientMatch { matcher, client });
+        }
         ServerMessage::WindowMatcherMatched { matcher, window } => {
             tc.window_matches.set(WindowMatch { matcher, window }, ());
         }
@@ -180,12 +207,32 @@ pub struct WindowMatch {
 
 unsafe impl JayHash for WindowMatch {}
 
+#[derive(Copy, Clone, Debug, Hash, Eq, PartialEq)]
+pub struct ClientMatch {
+    pub matcher: ClientMatcher,
+    pub client: Client,
+}
+
+unsafe impl JayHash for ClientMatch {}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ReadyInterest {
+    pub id: PollableId,
+    pub writable: bool,
+    pub res: Result<(), String>,
+}
+
 pub struct TestConfig {
     srv: Cell<Option<ServerData>>,
     responses: Stack<Response>,
     pub invoked_shortcuts: CopyHashMap<(SeatId, ModifiedKeySym), ()>,
     pub graphics_initialized: Cell<bool>,
     pub window_matches: CopyHashMap<WindowMatch, ()>,
+    pub client_matches: CopyHashMap<ClientMatch, ()>,
+    pub expired_timers: Stack<Timer>,
+    pub timer_expired: AsyncEvent,
+    pub ready_interests: Stack<ReadyInterest>,
+    pub interest_ready: AsyncEvent,
 }
 
 macro_rules! get_response {
@@ -197,28 +244,52 @@ macro_rules! get_response {
 }
 
 impl TestConfig {
-    fn send(&self, msg: ClientMessage<'_>) -> Result<(), TestError> {
+    pub fn send(&self, msg: ClientMessage<'_>) -> Result<(), TestError> {
         self.send_(&msg)
     }
 
     fn send_(&self, msg: &ClientMessage<'_>) -> Result<(), TestError> {
+        let mut buf = vec![];
+        bincode_ops().serialize_into(&mut buf, msg).unwrap();
+        self.send_raw(&buf)
+    }
+
+    pub fn send_raw(&self, buf: &[u8]) -> Result<(), TestError> {
         let Some(srv) = self.srv.get() else {
             bail!("srv not set");
         };
-        let mut buf = vec![];
-        bincode_ops().serialize_into(&mut buf, msg).unwrap();
         unsafe {
             (srv.srv_handler)(srv.srv_data, buf.as_ptr(), buf.len());
         }
         Ok(())
     }
 
-    fn send_with_reply(&self, msg: ClientMessage<'_>) -> Result<Response, TestError> {
+    pub fn has_pending_response(&self) -> bool {
+        self.responses.len() > 0
+    }
+
+    pub fn send_with_reply(&self, msg: ClientMessage<'_>) -> Result<Response, TestError> {
         self.send_(&msg)?;
         match self.responses.pop() {
             Some(r) => Ok(r),
             _ => bail!("Compositor did not send a response to {:?}", msg),
         }
+    }
+
+    pub fn send_msg(&self, msg: ClientMessage<'_>) -> TestResult {
+        self.send_(&msg)?;
+        if let Some(r) = self.responses.pop() {
+            bail!(
+                "Compositor sent an unexpected response {:?} to {:?}",
+                r,
+                msg
+            );
+        }
+        Ok(())
+    }
+
+    pub fn reply(&self, msg: ClientMessage<'_>) -> TestResult<Response> {
+        self.send_with_reply(msg)
     }
 
     pub fn quit(&self) -> Result<(), TestError> {
@@ -302,6 +373,33 @@ impl TestConfig {
         self.send(ClientMessage::SeatSetKeymap {
             seat: Seat(seat.raw() as _),
             keymap,
+        })
+    }
+
+    pub fn set_repeat_rate(&self, seat: SeatId, rate: i32, delay: i32) -> TestResult {
+        self.send(ClientMessage::SeatSetRepeatRate {
+            seat: Seat(seat.raw() as _),
+            rate,
+            delay,
+        })
+    }
+
+    pub fn set_simple_im_enabled(&self, seat: SeatId, enabled: bool) -> TestResult {
+        self.send(ClientMessage::SeatSetSimpleImEnabled {
+            seat: Seat(seat.raw() as _),
+            enabled,
+        })
+    }
+
+    pub fn reload_simple_im(&self, seat: SeatId) -> TestResult {
+        self.send(ClientMessage::SeatReloadSimpleIm {
+            seat: Seat(seat.raw() as _),
+        })
+    }
+
+    pub fn enable_unicode_input(&self, seat: SeatId) -> TestResult {
+        self.send(ClientMessage::SeatEnableUnicodeInput {
+            seat: Seat(seat.raw() as _),
         })
     }
 
@@ -429,6 +527,20 @@ impl TestConfig {
     pub fn warp_mouse_to_focus(&self, seat: SeatId) -> TestResult {
         self.send(ClientMessage::SeatWarpMouseToFocus {
             seat: Seat(seat.raw() as _),
+        })
+    }
+
+    pub fn warp_mouse_to_focus_target(&self, seat: SeatId, target: JcWarpTarget) -> TestResult {
+        self.send(ClientMessage::SeatWarpMouseToFocusTarget {
+            seat: Seat(seat.raw() as _),
+            target,
+        })
+    }
+
+    pub fn set_fallback_output_mode(&self, seat: SeatId, mode: JcFallbackOutputMode) -> TestResult {
+        self.send(ClientMessage::SetFallbackOutputMode {
+            seat: Seat(seat.raw() as _),
+            mode,
         })
     }
 
@@ -736,6 +848,208 @@ impl TestConfig {
 
     pub fn enable_window_matcher_events(&self, matcher: WindowMatcher) -> TestResult {
         self.send(ClientMessage::EnableWindowMatcherEvents { matcher })
+    }
+
+    pub fn matched_clients(&self, matcher: ClientMatcher) -> Vec<Client> {
+        let mut clients: Vec<_> = self
+            .client_matches
+            .lock()
+            .keys()
+            .filter(|m| m.matcher == matcher)
+            .map(|m| m.client)
+            .collect();
+        clients.sort_by_key(|c| c.0);
+        clients
+    }
+
+    pub fn get_overlay(&self, name: &str) -> TestResult<Workspace> {
+        let reply = self.send_with_reply(ClientMessage::GetOverlay { name })?;
+        get_response!(reply, GetWorkspace { workspace });
+        Ok(workspace)
+    }
+
+    pub fn show_workspace_id(&self, seat: SeatId, workspace: Workspace) -> TestResult {
+        self.send(ClientMessage::ShowWorkspace {
+            seat: Seat(seat.raw() as _),
+            workspace,
+        })
+    }
+
+    pub fn set_xwayland_enabled(&self, enabled: bool) -> TestResult {
+        self.send(ClientMessage::SetXWaylandEnabled { enabled })
+    }
+
+    pub fn set_x_scaling_mode(&self, mode: XScalingMode) -> TestResult {
+        self.send(ClientMessage::SetXScalingMode { mode })
+    }
+
+    pub fn set_color_management_enabled(&self, enabled: bool) -> TestResult {
+        self.send(ClientMessage::SetColorManagementEnabled { enabled })
+    }
+
+    pub fn set_session_management_enabled(&self, enabled: bool) -> TestResult {
+        self.send(ClientMessage::SetSessionManagementEnabled { enabled })
+    }
+
+    pub fn set_middle_click_paste_enabled(&self, enabled: bool) -> TestResult {
+        self.send(ClientMessage::SetMiddleClickPasteEnabled { enabled })
+    }
+
+    pub fn set_explicit_sync_enabled(&self, enabled: bool) -> TestResult {
+        self.send(ClientMessage::SetExplicitSyncEnabled { enabled })
+    }
+
+    pub fn set_log_level(&self, level: LogLevel) -> TestResult {
+        self.send(ClientMessage::SetLogLevel { level })
+    }
+
+    pub fn clean_logs_older_than(&self, time: SystemTime) -> TestResult {
+        self.send(ClientMessage::CleanLogsOlderThan { time })
+    }
+
+    pub fn reset_colors(&self) -> TestResult {
+        self.send(ClientMessage::ResetColors)
+    }
+
+    pub fn reset_sizes(&self) -> TestResult {
+        self.send(ClientMessage::ResetSizes)
+    }
+
+    pub fn reset_font(&self) -> TestResult {
+        self.send(ClientMessage::ResetFont)
+    }
+
+    pub fn set_font(&self, font: &str) -> TestResult {
+        self.send(ClientMessage::SetFont { font })
+    }
+
+    pub fn set_bar_font(&self, font: &str) -> TestResult {
+        self.send(ClientMessage::SetBarFont { font })
+    }
+
+    pub fn set_title_font(&self, font: &str) -> TestResult {
+        self.send(ClientMessage::SetTitleFont { font })
+    }
+
+    pub fn set_egui_fonts(
+        &self,
+        proportional: Option<Vec<&str>>,
+        monospace: Option<Vec<&str>>,
+    ) -> TestResult {
+        self.send(ClientMessage::SetEguiFonts {
+            proportional,
+            monospace,
+        })
+    }
+
+    pub fn set_ei_socket_enabled(&self, enabled: bool) -> TestResult {
+        self.send(ClientMessage::SetEiSocketEnabled { enabled })
+    }
+
+    pub fn set_visualize_compositing(&self, visualize: bool) -> TestResult {
+        self.send(ClientMessage::SetVisualizeCompositing { visualize })
+    }
+
+    pub fn set_split_reuses_container(&self, reuse: bool) -> TestResult {
+        self.send(ClientMessage::SetSplitReusesContainer { reuse })
+    }
+
+    pub fn set_ui_drag_enabled(&self, enabled: bool) -> TestResult {
+        self.send(ClientMessage::SetUiDragEnabled { enabled })
+    }
+
+    pub fn get_timer(&self, name: &str) -> TestResult<Timer> {
+        let reply = self.send_with_reply(ClientMessage::GetTimer { name })?;
+        get_response!(reply, GetTimer { timer });
+        Ok(timer)
+    }
+
+    pub fn program_timer(
+        &self,
+        timer: Timer,
+        initial: Option<Duration>,
+        periodic: Option<Duration>,
+    ) -> TestResult {
+        self.send(ClientMessage::ProgramTimer {
+            timer,
+            initial,
+            periodic,
+        })
+    }
+
+    pub fn set_use_hardware_cursor(&self, seat: SeatId, use_hardware_cursor: bool) -> TestResult {
+        self.send(ClientMessage::SetUseHardwareCursor {
+            seat: Seat(seat.raw() as _),
+            use_hardware_cursor,
+        })
+    }
+
+    pub fn make_render_device(&self, device: DrmDevice) -> TestResult {
+        self.send(ClientMessage::MakeRenderDevice { device })
+    }
+
+    pub fn set_direct_scanout_enabled(
+        &self,
+        device: Option<DrmDevice>,
+        enabled: bool,
+    ) -> TestResult {
+        self.send(ClientMessage::SetDirectScanoutEnabled { device, enabled })
+    }
+
+    pub fn set_flip_margin(&self, device: DrmDevice, margin: Duration) -> TestResult {
+        self.send(ClientMessage::SetFlipMargin { device, margin })
+    }
+
+    pub fn set_plane_color_pipelines_enabled(
+        &self,
+        device: DrmDevice,
+        enabled: bool,
+    ) -> TestResult {
+        self.send(ClientMessage::SetPlaneColorPipelinesEnabled { device, enabled })
+    }
+
+    pub fn set_window_matcher_initial_tile_state(
+        &self,
+        matcher: WindowMatcher,
+        tile_state: JcTileState,
+    ) -> TestResult {
+        self.send(ClientMessage::SetWindowMatcherInitialTileState {
+            matcher,
+            tile_state,
+        })
+    }
+
+    pub fn set_window_matcher_initial_floating_size(
+        &self,
+        matcher: WindowMatcher,
+        width: i32,
+        height: i32,
+    ) -> TestResult {
+        self.send(ClientMessage::SetWindowMatcherInitialFloatingSize {
+            matcher,
+            width,
+            height,
+        })
+    }
+
+    pub fn set_window_matcher_initial_floating_position(
+        &self,
+        matcher: WindowMatcher,
+        x: i32,
+        y: i32,
+    ) -> TestResult {
+        self.send(ClientMessage::SetWindowMatcherInitialFloatingPosition { matcher, x, y })
+    }
+
+    pub fn set_window_matcher_auto_focus(
+        &self,
+        matcher: WindowMatcher,
+        auto_focus: bool,
+    ) -> TestResult {
+        self.send(ClientMessage::SetWindowMatcherAutoFocus {
+            matcher,
+            auto_focus,
+        })
     }
 
     pub fn matched_windows(&self, matcher: WindowMatcher) -> Vec<Window> {

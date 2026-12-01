@@ -74,6 +74,11 @@ impl TestLayerSurface {
             .send_zwlr_layer_surface_v1_set_exclusive_zone(self.id, zone);
     }
 
+    pub fn set_keyboard_interactivity(&self, keyboard_interactivity: u32) {
+        self.client
+            .send_zwlr_layer_surface_v1_set_keyboard_interactivity(self.id, keyboard_interactivity);
+    }
+
     pub fn ack_configure(&self, serial: u32) {
         self.client
             .send_zwlr_layer_surface_v1_ack_configure(self.id, serial);

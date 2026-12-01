@@ -3,6 +3,7 @@ use crate::it::test_client::TestClient;
 use crate::it::test_error::TestErrorError;
 use crate::it::test_ifs::test_seat::TestSeat;
 use crate::it::test_ifs::test_tablet::TestTablet;
+use crate::it::test_ifs::test_tablet_pad::TestTabletPad;
 use crate::it::test_ifs::test_tablet_tool::TestTabletTool;
 use crate::wire::zwp_tablet_seat_v2::*;
 use std::cell::Cell;
@@ -13,6 +14,7 @@ pub struct TestTabletSeat {
     pub client: Rc<Client>,
     pub tablets: RefCell<Vec<Rc<TestTablet>>>,
     pub tools: RefCell<Vec<Rc<TestTabletTool>>>,
+    pub pads: RefCell<Vec<Rc<TestTabletPad>>>,
 }
 
 impl TestClient {
@@ -24,6 +26,7 @@ impl TestClient {
             client: self.client.clone(),
             tablets: Default::default(),
             tools: Default::default(),
+            pads: Default::default(),
         });
         self.client.set_synthetic_event_handler(id, &slf);
         slf
@@ -75,7 +78,21 @@ impl ZwpTabletSeatV2EventHandler for TestTabletSeat {
         Ok(())
     }
 
-    fn pad_added(&self, _ev: PadAdded, _slf: &Rc<Self>) -> Result<(), Self::Error> {
+    fn pad_added(&self, ev: PadAdded, _slf: &Rc<Self>) -> Result<(), Self::Error> {
+        let pad = Rc::new(TestTabletPad {
+            id: ev.id,
+            client: self.client.clone(),
+            path: Default::default(),
+            buttons: Cell::new(None),
+            groups: Default::default(),
+            done: Cell::new(false),
+            removed: Cell::new(false),
+            enter: Default::default(),
+            leave: Default::default(),
+            button: Default::default(),
+        });
+        self.client.set_synthetic_event_handler(ev.id, &pad);
+        self.pads.borrow_mut().push(pad);
         Ok(())
     }
 }

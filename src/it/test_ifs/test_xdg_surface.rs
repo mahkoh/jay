@@ -45,8 +45,16 @@ impl TestXdgSurface {
         parent: &TestXdgSurface,
         positioner: &TestXdgPositioner,
     ) -> Result<Rc<TestXdgPopup>, TestError> {
+        self.create_popup2(parent.id, positioner).await
+    }
+
+    pub async fn create_popup2(
+        &self,
+        parent: XdgSurfaceId,
+        positioner: &TestXdgPositioner,
+    ) -> Result<Rc<TestXdgPopup>, TestError> {
         let client = &self.client;
-        let id = client.send_xdg_surface_get_popup(self.id, parent.id, positioner.id);
+        let id = client.send_xdg_surface_get_popup(self.id, parent, positioner.id);
         let core = Rc::new(TestXdgPopupCore {
             id,
             client: client.clone(),

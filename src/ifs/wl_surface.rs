@@ -1127,6 +1127,7 @@ impl WlSurface {
                 }
             }
         }
+        drop(children);
         self.extents.set(extents);
         self.need_extents_update.set(false);
         if old_extents != extents {

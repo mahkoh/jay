@@ -7,11 +7,19 @@ use crate::wire::ZwpTextInputV3Id;
 use crate::wire::zwp_text_input_v3::*;
 use std::rc::Rc;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TestPreeditString {
+    pub text: Option<String>,
+    pub cursor_begin: i32,
+    pub cursor_end: i32,
+}
+
 pub struct TestTextInput {
     pub id: ZwpTextInputV3Id,
     pub client: Rc<Client>,
     pub enter: TEEH<Enter>,
     pub leave: TEEH<Leave>,
+    pub preedit_string: TEEH<TestPreeditString>,
     pub commit_string: TEEH<String>,
     pub done: TEEH<Done>,
 }
@@ -28,6 +36,21 @@ impl TestTextInput {
     pub fn set_cursor_rectangle(&self, x: i32, y: i32, width: i32, height: i32) {
         self.client
             .send_zwp_text_input_v3_set_cursor_rectangle(self.id, x, y, width, height);
+    }
+
+    pub fn set_surrounding_text(&self, text: &str, cursor: i32, anchor: i32) {
+        self.client
+            .send_zwp_text_input_v3_set_surrounding_text(self.id, text, cursor, anchor);
+    }
+
+    pub fn set_text_change_cause(&self, cause: u32) {
+        self.client
+            .send_zwp_text_input_v3_set_text_change_cause(self.id, cause);
+    }
+
+    pub fn set_content_type(&self, hint: u32, purpose: u32) {
+        self.client
+            .send_zwp_text_input_v3_set_content_type(self.id, hint, purpose);
     }
 
     pub fn commit(&self) {
@@ -50,7 +73,12 @@ impl ZwpTextInputV3EventHandler for TestTextInput {
         Ok(())
     }
 
-    fn preedit_string(&self, _ev: PreeditString<'_>, _slf: &Rc<Self>) -> Result<(), Self::Error> {
+    fn preedit_string(&self, ev: PreeditString<'_>, _slf: &Rc<Self>) -> Result<(), Self::Error> {
+        self.preedit_string.push(TestPreeditString {
+            text: ev.text.map(|t| t.to_string()),
+            cursor_begin: ev.cursor_begin,
+            cursor_end: ev.cursor_end,
+        });
         Ok(())
     }
 
@@ -83,6 +111,7 @@ impl TestClient {
             client: client.clone(),
             enter: Rc::new(Default::default()),
             leave: Rc::new(Default::default()),
+            preedit_string: Rc::new(Default::default()),
             commit_string: Rc::new(Default::default()),
             done: Rc::new(Default::default()),
         });

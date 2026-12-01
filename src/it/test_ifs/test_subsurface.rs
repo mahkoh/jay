@@ -26,7 +26,6 @@ impl TestSubsurface {
         self.client.send_wl_subsurface_place_below(self.id, surface);
     }
 
-    #[expect(unused)]
     pub fn set_sync(&self) {
         self.client.send_wl_subsurface_set_sync(self.id);
     }

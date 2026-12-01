@@ -22,6 +22,7 @@ use std::future::pending;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::Once;
 use std::time::SystemTime;
 use uapi::c;
 
@@ -47,6 +48,13 @@ pub fn run_tests() {
 }
 
 fn run_tests_(tests: Vec<&'static dyn TestCase>) {
+    static SET_ENV: Once = Once::new();
+    SET_ENV.call_once(|| unsafe {
+        std::env::set_var(
+            "XCOMPOSEFILE",
+            concat!(env!("CARGO_MANIFEST_DIR"), "/src/it/XCompose"),
+        );
+    });
     leaks::init();
     test_logger::install();
     test_logger::set_level(Level::Trace);

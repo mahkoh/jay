@@ -2,6 +2,7 @@ use crate::client::Client;
 use crate::it::test_error::TestErrorError;
 use crate::it::test_ifs::test_keyboard::TestKeyboard;
 use crate::it::test_ifs::test_pointer::TestPointer;
+use crate::it::test_ifs::test_touch::TestTouch;
 use crate::utils::clonecell::CloneCell;
 use crate::wire::WlSeatId;
 use crate::wire::wl_seat::*;
@@ -25,6 +26,7 @@ impl TestSeat {
             enter: Default::default(),
             leave: Default::default(),
             event_id: Default::default(),
+            repeat_info: Default::default(),
         });
         self.client.set_synthetic_event_handler(id, &kb);
         kb
@@ -44,9 +46,29 @@ impl TestSeat {
             axis_stop: Default::default(),
             axis_value120: Default::default(),
             axis_relative_direction: Default::default(),
+            warp: Default::default(),
         });
         self.client.set_synthetic_event_handler(id, &pointer);
         pointer
+    }
+
+    pub fn get_touch(&self) -> Rc<TestTouch> {
+        let id = self.client.send_wl_seat_get_touch(self.id);
+        let touch = Rc::new(TestTouch {
+            id,
+            client: self.client.clone(),
+            down: Default::default(),
+            up: Default::default(),
+            motion: Default::default(),
+            frame: Default::default(),
+            cancel: Default::default(),
+        });
+        self.client.set_synthetic_event_handler(id, &touch);
+        touch
+    }
+
+    pub fn release(&self) {
+        self.client.send_wl_seat_release(self.id);
     }
 }
 

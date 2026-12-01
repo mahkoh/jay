@@ -113,6 +113,7 @@ impl ZwpTabletSeatV2 {
             track!(self.client, group_obj);
             self.client.add_server_obj(&group_obj);
             obj.send_group(&group_obj);
+            group.bindings.add(self, &group_obj);
             group_obj.send_buttons(&group.buttons);
             group_obj.send_modes(group.modes);
             for ring in &group.rings {
