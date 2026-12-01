@@ -9,7 +9,7 @@ use crate::wire::wl_registry::*;
 use std::rc::Rc;
 
 pub struct TestGlobal {
-    interface: String,
+    pub interface: String,
     _version: u32,
 }
 

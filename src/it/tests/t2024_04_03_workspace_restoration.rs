@@ -55,6 +55,8 @@ async fn test(run: Rc<TestRun>) -> TestResult {
         damage_calls: NumCell::new(0),
         state: RefCell::new(bcs.clone()),
         scanout_formats: Default::default(),
+        gamma_lut_size: Default::default(),
+        fail_transactions: Default::default(),
     });
     let new_monitor_info = MonitorInfo {
         modes: Some(vec![]),

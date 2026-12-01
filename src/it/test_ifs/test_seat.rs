@@ -39,6 +39,10 @@ impl TestSeat {
             enter: Default::default(),
             motion: Default::default(),
             button: Default::default(),
+            axis: Default::default(),
+            axis_source: Default::default(),
+            axis_stop: Default::default(),
+            axis_value120: Default::default(),
             axis_relative_direction: Default::default(),
         });
         self.client.set_synthetic_event_handler(id, &pointer);
