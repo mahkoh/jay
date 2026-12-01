@@ -87,7 +87,7 @@ impl WlShmRequestHandler for WlShm {
 
 impl Global for WlShmGlobal {
     fn version(&self) -> u32 {
-        2
+        3
     }
 }
 
