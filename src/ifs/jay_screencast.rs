@@ -611,6 +611,7 @@ impl JayScreencastRequestHandler for JayScreencast {
         let mut need_realloc_or_reconfigure = false;
 
         if let Some(target) = self.pending.target.take() {
+            let old_size = target_size(self.target.get().as_ref());
             self.detach();
             let mut new_target = None;
             if let Some(new) = target {
@@ -639,7 +640,7 @@ impl JayScreencastRequestHandler for JayScreencast {
                     }
                 }
             }
-            if target_size(new_target.as_ref()) != target_size(self.target.get().as_ref()) {
+            if target_size(new_target.as_ref()) != old_size {
                 need_realloc_or_reconfigure = true;
             }
             self.target.set(new_target);
