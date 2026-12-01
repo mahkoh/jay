@@ -657,8 +657,8 @@ impl FloatNode {
         adjust!(x1, x2);
         adjust!(y1, y2);
         if y1 + bw + th <= opos.y1() {
+            y2 += opos.y1() - y1;
             y1 = opos.y1();
-            y2 += y1 - pos.y1();
         }
         let new_pos = Rect::new_saturating(x1, y1, x2, y2);
         self.set_position(new_pos);
