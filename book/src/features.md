@@ -273,7 +273,7 @@ granted access. See
 | wl_fixes                                             | 2       |            |
 | wl_output                                            | 4       |            |
 | wl_seat                                              | 11      |            |
-| wl_shm                                               | 2       |            |
+| wl_shm                                               | 3       |            |
 | wl_subcompositor                                     | 1       |            |
 | wp_alpha_modifier_v1                                 | 1       |            |
 | wp_color_manager_v1                                  | 3       |            |
