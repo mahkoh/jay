@@ -36,11 +36,16 @@ pub struct TestRun {
 
 impl TestRun {
     pub fn create_client(self: &Rc<Self>) -> Result<TestClient, TestError> {
-        self.create_client2()
+        self.create_client2(false)
             .with_context(|| "Could not create a client")
     }
 
-    fn create_client2(self: &Rc<Self>) -> Result<TestClient, TestError> {
+    pub fn create_xwayland_client(self: &Rc<Self>) -> Result<TestClient, TestError> {
+        self.create_client2(true)
+            .with_context(|| "Could not create an Xwayland client")
+    }
+
+    fn create_client2(self: &Rc<Self>, is_xwayland: bool) -> Result<TestClient, TestError> {
         let (client1, client2) = uapi::socketpair(c::AF_UNIX, c::SOCK_STREAM | c::SOCK_CLOEXEC, 0)
             .with_context(|| "Could not create a unix socket")?;
         let client = self.state.clients.spawn2(
@@ -51,7 +56,7 @@ impl TestRun {
             uapi::getpid(),
             ClientCaps::all(),
             true,
-            false,
+            is_xwayland,
             &Rc::new(AcceptorMetadata::secure()),
         );
         client.send_jay_compositor_enable_symmetric_delete();
@@ -103,9 +108,17 @@ impl TestRun {
         })
     }
 
-    async fn create_virtual_output(
+    pub async fn create_second_output(&self) -> Result<Rc<OutputNode>, TestError> {
+        let (_, node) = self.create_virtual_output("second", 0).await?;
+        node.set_position(800, 0);
+        self.sync().await;
+        Ok(node)
+    }
+
+    pub async fn create_virtual_output(
         &self,
         name: &str,
+        refresh_rate_millihz: u32,
     ) -> Result<(Rc<VirtualOutput>, Rc<OutputNode>), TestError> {
         let vo = self.state.virtual_outputs.get_or_create(&self.state, name);
         let mut ct = ConnectorTransaction::new(&self.state);
@@ -118,7 +131,7 @@ impl TestRun {
                 mode: Mode {
                     width: 800,
                     height: 600,
-                    refresh_rate_millihz: 0,
+                    refresh_rate_millihz,
                 },
                 non_desktop_override: None,
                 vrr: true,
@@ -141,7 +154,7 @@ impl TestRun {
         self.backend.install_render_context(Default::default())?;
         let mut outputs = ArrayVec::new();
         for i in 0..outputs.capacity() {
-            let (vo, node) = self.create_virtual_output(&format!("o{i}")).await?;
+            let (vo, node) = self.create_virtual_output(&format!("o{i}"), 0).await?;
             node.set_position(i as i32 * 800, 0);
             node.set_vrr_mode(&VrrMode::Always);
             outputs.push(SmOutput { vo, node });

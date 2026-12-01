@@ -5,12 +5,14 @@ use crate::it::test_error::TestResult;
 use crate::tree::OutputNode;
 use crate::utils::copyhashmap::CopyHashMap;
 use crate::utils::errorfmt::ErrorFmt;
+use crate::utils::markers::JayHash;
 use crate::utils::ptr_ext::PtrExt;
 use crate::utils::stack::Stack;
 use bincode::Options;
 use isnt::std_1::primitive::IsntConstPtrExt;
 use jay_config::_private::ConfigEntry;
 use jay_config::_private::VERSION;
+use jay_config::_private::WindowCriterionIpc;
 use jay_config::_private::WindowThemeKind;
 use jay_config::_private::bincode_ops;
 use jay_config::_private::ipc::ClientMessage;
@@ -19,8 +21,13 @@ use jay_config::_private::ipc::ServerMessage;
 use jay_config::Axis;
 use jay_config::Direction;
 use jay_config::JcContainerTarget;
+use jay_config::JcFlattenContainer;
+use jay_config::JcRelativeAxis;
+use jay_config::Workspace;
 use jay_config::input::InputDevice;
+use jay_config::input::LayerDirection;
 use jay_config::input::Seat;
+use jay_config::input::Timeline;
 use jay_config::keyboard::Keymap;
 use jay_config::keyboard::ModifiedKeySym;
 use jay_config::theme::Color;
@@ -33,6 +40,9 @@ use jay_config::video::Connector;
 use jay_config::video::Transform;
 use jay_config::window::JcMonoStyle;
 use jay_config::window::Window;
+use jay_config::window::WindowMatcher;
+use jay_config::window::WindowType;
+use jay_config::workspace::WorkspaceDisplayOrder;
 use std::cell::Cell;
 use std::ops::Deref;
 use std::ptr;
@@ -59,6 +69,7 @@ where
         responses: Default::default(),
         invoked_shortcuts: Default::default(),
         graphics_initialized: Cell::new(false),
+        window_matches: Default::default(),
     });
     let old = CONFIG.get();
     CONFIG.set(tc.deref());
@@ -144,8 +155,12 @@ unsafe extern "C" fn handle_msg(data: *const u8, msg: *const u8, size: usize) {
         ServerMessage::SwitchEvent { .. } => {}
         ServerMessage::ClientMatcherMatched { .. } => {}
         ServerMessage::ClientMatcherUnmatched { .. } => {}
-        ServerMessage::WindowMatcherMatched { .. } => {}
-        ServerMessage::WindowMatcherUnmatched { .. } => {}
+        ServerMessage::WindowMatcherMatched { matcher, window } => {
+            tc.window_matches.set(WindowMatch { matcher, window }, ());
+        }
+        ServerMessage::WindowMatcherUnmatched { matcher, window } => {
+            tc.window_matches.remove(&WindowMatch { matcher, window });
+        }
         ServerMessage::Locked { .. } => {}
     }
 }
@@ -157,11 +172,20 @@ struct ServerData {
     srv_handler: unsafe extern "C" fn(data: *const u8, msg: *const u8, size: usize),
 }
 
+#[derive(Copy, Clone, Debug, Hash, Eq, PartialEq)]
+pub struct WindowMatch {
+    pub matcher: WindowMatcher,
+    pub window: Window,
+}
+
+unsafe impl JayHash for WindowMatch {}
+
 pub struct TestConfig {
     srv: Cell<Option<ServerData>>,
     responses: Stack<Response>,
     pub invoked_shortcuts: CopyHashMap<(SeatId, ModifiedKeySym), ()>,
     pub graphics_initialized: Cell<bool>,
+    pub window_matches: CopyHashMap<WindowMatch, ()>,
 }
 
 macro_rules! get_response {
@@ -207,6 +231,55 @@ impl TestConfig {
         Ok(SeatId::from_raw(seat.0 as _))
     }
 
+    pub fn get_workspace(&self, name: &str) -> TestResult<Workspace> {
+        let reply = self.send_with_reply(ClientMessage::GetWorkspace { name })?;
+        get_response!(reply, GetWorkspace { workspace });
+        Ok(workspace)
+    }
+
+    pub fn set_workspace_capture(&self, name: &str, capture: bool) -> TestResult {
+        let workspace = self.get_workspace(name)?;
+        self.send(ClientMessage::SetWorkspaceCapture { workspace, capture })
+    }
+
+    pub fn set_workspace_display_order(&self, order: WorkspaceDisplayOrder) -> TestResult {
+        self.send(ClientMessage::SetWorkspaceDisplayOrder { order })
+    }
+
+    pub fn get_seat_keyboard_workspace(&self, seat: SeatId) -> TestResult<Workspace> {
+        let reply = self.send_with_reply(ClientMessage::GetSeatKeyboardWorkspace {
+            seat: Seat(seat.raw() as _),
+        })?;
+        get_response!(reply, GetSeatKeyboardWorkspace { workspace });
+        Ok(workspace)
+    }
+
+    pub fn focus_parent(&self, seat: SeatId) -> TestResult {
+        self.send(ClientMessage::FocusSeatParent {
+            seat: Seat(seat.raw() as _),
+        })
+    }
+
+    pub fn move_(&self, seat: SeatId, direction: Direction) -> TestResult {
+        self.send(ClientMessage::SeatMove {
+            seat: Seat(seat.raw() as _),
+            direction,
+        })
+    }
+
+    pub fn focus_history(&self, seat: SeatId, timeline: Timeline) -> TestResult {
+        self.send(ClientMessage::SeatFocusHistory {
+            seat: Seat(seat.raw() as _),
+            timeline,
+        })
+    }
+
+    pub fn focus_tiles(&self, seat: SeatId) -> TestResult {
+        self.send(ClientMessage::SeatFocusTiles {
+            seat: Seat(seat.raw() as _),
+        })
+    }
+
     pub fn show_workspace(&self, seat: SeatId, name: &str) -> Result<(), TestError> {
         let reply = self.send_with_reply(ClientMessage::GetWorkspace { name })?;
         get_response!(reply, GetWorkspace { workspace });
@@ -237,6 +310,62 @@ impl TestConfig {
             seat: Seat(seat.raw() as _),
             axis,
         })
+    }
+
+    pub fn create_split_relative(&self, seat: SeatId, axis: JcRelativeAxis) -> TestResult {
+        self.send(ClientMessage::CreateSeatSplitRelative {
+            seat: Seat(seat.raw() as _),
+            axis,
+        })
+    }
+
+    pub fn set_split_relative(
+        &self,
+        seat: SeatId,
+        target: JcContainerTarget,
+        axis: JcRelativeAxis,
+    ) -> TestResult {
+        self.send(ClientMessage::SetSeatContainerSplitRelative {
+            seat: Seat(seat.raw() as _),
+            target,
+            axis,
+        })
+    }
+
+    pub fn get_split(&self, seat: SeatId) -> TestResult<Axis> {
+        let reply = self.send_with_reply(ClientMessage::GetSeatSplit {
+            seat: Seat(seat.raw() as _),
+        })?;
+        get_response!(reply, GetSplit { axis });
+        Ok(axis)
+    }
+
+    pub fn get_container_mono_style(
+        &self,
+        seat: SeatId,
+        target: JcContainerTarget,
+    ) -> TestResult<JcMonoStyle> {
+        let reply = self.send_with_reply(ClientMessage::GetSeatContainerMonoStyle {
+            seat: Seat(seat.raw() as _),
+            target,
+        })?;
+        get_response!(reply, GetMonoStyle { style });
+        Ok(style)
+    }
+
+    pub fn seat_move(&self, seat: SeatId, direction: Direction) -> TestResult {
+        self.send(ClientMessage::SeatMove {
+            seat: Seat(seat.raw() as _),
+            direction,
+        })
+    }
+
+    pub fn set_color(&self, colorable: Colorable, color: Color) -> TestResult {
+        self.send(ClientMessage::SetColor { colorable, color })
+    }
+
+    pub fn set_container_borders(&self, borders: JcContainerBorders) -> TestResult {
+        self.send(ClientMessage::SetContainerBorders { borders })
     }
 
     pub fn set_mono(&self, seat: SeatId, mono: bool) -> TestResult {
@@ -290,6 +419,19 @@ impl TestConfig {
         })
     }
 
+    pub fn set_window_management_enabled(&self, seat: SeatId, enabled: bool) -> TestResult {
+        self.send(ClientMessage::SetWindowManagementEnabled {
+            seat: Seat(seat.raw() as _),
+            enabled,
+        })
+    }
+
+    pub fn warp_mouse_to_focus(&self, seat: SeatId) -> TestResult {
+        self.send(ClientMessage::SeatWarpMouseToFocus {
+            seat: Seat(seat.raw() as _),
+        })
+    }
+
     pub fn set_fullscreen(&self, seat: SeatId, fs: bool) -> TestResult {
         self.send(ClientMessage::SetSeatFullscreen {
             seat: Seat(seat.raw() as _),
@@ -297,10 +439,12 @@ impl TestConfig {
         })
     }
 
+    #[expect(unused)]
     pub fn set_idle(&self, timeout: Duration) -> TestResult {
         self.send(ClientMessage::SetIdle { timeout })
     }
 
+    #[expect(unused)]
     pub fn set_idle_grace_period(&self, period: Duration) -> TestResult {
         self.send(ClientMessage::SetIdleGracePeriod { period })
     }
@@ -331,6 +475,13 @@ impl TestConfig {
         self.send(ClientMessage::ConnectorSetTransform {
             connector: Connector(output.global.connector.connector.id().raw() as _),
             transform,
+        })
+    }
+
+    pub fn set_brightness(&self, output: &OutputNode, brightness: Option<f64>) -> TestResult {
+        self.send(ClientMessage::ConnectorSetBrightness {
+            connector: Connector(output.global.connector.connector.id().raw() as _),
+            brightness,
         })
     }
 
@@ -372,6 +523,34 @@ impl TestConfig {
         let reply = self.send_with_reply(ClientMessage::GetWindowParent { window })?;
         get_response!(reply, GetWindowParent { window });
         Ok(window)
+    }
+
+    pub fn get_window_type(&self, window: Window) -> TestResult<WindowType> {
+        let reply = self.send_with_reply(ClientMessage::GetWindowType { window })?;
+        get_response!(reply, GetWindowType { kind });
+        Ok(kind)
+    }
+
+    pub fn set_window_workspace(&self, window: Window, name: &str) -> TestResult {
+        let reply = self.send_with_reply(ClientMessage::GetWorkspace { name })?;
+        get_response!(reply, GetWorkspace { workspace });
+        self.send(ClientMessage::SetWindowWorkspace { window, workspace })
+    }
+
+    pub fn close(&self, seat: SeatId) -> TestResult {
+        self.send(ClientMessage::SeatClose {
+            seat: Seat(seat.raw() as _),
+        })
+    }
+
+    pub fn get_window_float_pinned(&self, window: Window) -> TestResult<bool> {
+        let reply = self.send_with_reply(ClientMessage::GetWindowFloatPinned { window })?;
+        get_response!(reply, GetWindowFloatPinned { pinned });
+        Ok(pinned)
+    }
+
+    pub fn set_window_float_pinned(&self, window: Window, pinned: bool) -> TestResult {
+        self.send(ClientMessage::SetWindowFloatPinned { window, pinned })
     }
 
     pub fn reset_window_theme(&self, window: Window, kind: WindowThemeKind) -> TestResult {
@@ -493,6 +672,36 @@ impl TestConfig {
         })
     }
 
+    pub fn seat_close(&self, seat: SeatId) -> TestResult {
+        self.send(ClientMessage::SeatClose {
+            seat: Seat(seat.raw() as _),
+        })
+    }
+
+    pub fn set_flatten_container(&self, mode: JcFlattenContainer) -> TestResult {
+        self.send(ClientMessage::SetFlattenContainer { mode })
+    }
+
+    pub fn seat_focus_history(&self, seat: SeatId, timeline: Timeline) -> TestResult {
+        self.send(ClientMessage::SeatFocusHistory {
+            seat: Seat(seat.raw() as _),
+            timeline,
+        })
+    }
+
+    pub fn seat_focus_layer_rel(&self, seat: SeatId, direction: LayerDirection) -> TestResult {
+        self.send(ClientMessage::SeatFocusLayerRel {
+            seat: Seat(seat.raw() as _),
+            direction,
+        })
+    }
+
+    pub fn seat_focus_tiles(&self, seat: SeatId) -> TestResult {
+        self.send(ClientMessage::SeatFocusTiles {
+            seat: Seat(seat.raw() as _),
+        })
+    }
+
     pub fn get_window_theme_container_borders(
         &self,
         window: Window,
@@ -502,6 +711,43 @@ impl TestConfig {
             self.send_with_reply(ClientMessage::GetWindowThemeContainerBorders { window, kind })?;
         get_response!(reply, GetWindowThemeContainerBorders { borders });
         Ok(borders)
+    }
+
+    pub fn set_workspace_initial_connector(
+        &self,
+        name: &str,
+        connector: Option<Connector>,
+    ) -> TestResult {
+        let workspace = self.get_workspace(name)?;
+        self.send(ClientMessage::SetWorkspaceInitialConnector {
+            workspace,
+            connector,
+        })
+    }
+
+    pub fn create_window_matcher(
+        &self,
+        criterion: WindowCriterionIpc,
+    ) -> TestResult<WindowMatcher> {
+        let reply = self.send_with_reply(ClientMessage::CreateWindowMatcher { criterion })?;
+        get_response!(reply, CreateWindowMatcher { matcher });
+        Ok(matcher)
+    }
+
+    pub fn enable_window_matcher_events(&self, matcher: WindowMatcher) -> TestResult {
+        self.send(ClientMessage::EnableWindowMatcherEvents { matcher })
+    }
+
+    pub fn matched_windows(&self, matcher: WindowMatcher) -> Vec<Window> {
+        let mut windows: Vec<_> = self
+            .window_matches
+            .lock()
+            .keys()
+            .filter(|m| m.matcher == matcher)
+            .map(|m| m.window)
+            .collect();
+        windows.sort_by_key(|w| w.0);
+        windows
     }
 }
 

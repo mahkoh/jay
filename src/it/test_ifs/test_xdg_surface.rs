@@ -3,6 +3,9 @@ use crate::it::test_client::TestClient;
 use crate::it::test_client::TestClientExt;
 use crate::it::test_error::TestError;
 use crate::it::test_error::TestErrorError;
+use crate::it::test_ifs::test_xdg_popup::TestXdgPopup;
+use crate::it::test_ifs::test_xdg_popup::TestXdgPopupCore;
+use crate::it::test_ifs::test_xdg_positioner::TestXdgPositioner;
 use crate::it::test_ifs::test_xdg_toplevel::TestXdgToplevel;
 use crate::it::test_ifs::test_xdg_toplevel::TestXdgToplevelCore;
 use crate::wire::XdgSurfaceId;
@@ -35,6 +38,25 @@ impl TestXdgSurface {
         let server = client.lookup(id)?;
         let tl = Rc::new(TestXdgToplevel { core, server });
         Ok(tl)
+    }
+
+    pub async fn create_popup(
+        &self,
+        parent: &TestXdgSurface,
+        positioner: &TestXdgPositioner,
+    ) -> Result<Rc<TestXdgPopup>, TestError> {
+        let client = &self.client;
+        let id = client.send_xdg_surface_get_popup(self.id, parent.id, positioner.id);
+        let core = Rc::new(TestXdgPopupCore {
+            id,
+            client: client.clone(),
+            configure: Default::default(),
+            done: Default::default(),
+        });
+        client.set_synthetic_event_handler(id, &core);
+        self.client.sync().await;
+        let server = client.lookup(id)?;
+        Ok(Rc::new(TestXdgPopup { core, server }))
     }
 
     pub fn ack_configure(&self, serial: u32) {

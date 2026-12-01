@@ -5,6 +5,8 @@ use crate::tree::ContainerChildType;
 use crate::tree::ContainerNode;
 use crate::tree::NodeBase;
 use crate::tree::NodeId;
+use crate::tree::NodeVisitorBase;
+use crate::tree::PlaceholderNode;
 use crate::tree::ToplevelNode;
 use crate::tree::TreeTimeline::LiveTL;
 use crate::utils::linkedlist::NodeRef;
@@ -15,10 +17,12 @@ pub trait TestContainerExt {
     fn is_mono(&self) -> bool;
     fn child_ids(&self) -> Vec<NodeId>;
     fn child_body(&self, tl: &dyn ToplevelNode) -> TestResult<Rect>;
+    fn child_abs_body(&self, tl: &dyn ToplevelNode) -> TestResult<Rect>;
     fn child_title_rect(&self, tl: &dyn ToplevelNode) -> TestResult<Rect>;
     fn child_title_offsets(&self, tl: &dyn ToplevelNode) -> TestResult<(i32, i32, i32)>;
     fn child_ty(&self, tl: &dyn ToplevelNode) -> TestResult<ContainerChildType>;
     fn child_is_visible(&self, tl: &dyn ToplevelNode) -> TestResult<bool>;
+    fn placeholder(&self) -> TestResult<Rc<PlaceholderNode>>;
 }
 
 fn child<T>(
@@ -61,6 +65,11 @@ impl TestContainerExt for ContainerNode {
         child(self, tl, |c| c.node_state[LiveTL].body.get())
     }
 
+    fn child_abs_body(&self, tl: &dyn ToplevelNode) -> TestResult<Rect> {
+        let (x, y) = self.node_absolute_position(LiveTL).position();
+        Ok(self.child_body(tl)?.move_(x, y))
+    }
+
     fn child_title_rect(&self, tl: &dyn ToplevelNode) -> TestResult<Rect> {
         child(self, tl, |c| c.node_state[LiveTL].title_rect.get())
     }
@@ -82,5 +91,25 @@ impl TestContainerExt for ContainerNode {
 
     fn child_is_visible(&self, tl: &dyn ToplevelNode) -> TestResult<bool> {
         child(self, tl, |c| c.node.node_visible(LiveTL))
+    }
+
+    fn placeholder(&self) -> TestResult<Rc<PlaceholderNode>> {
+        struct V(Option<Rc<PlaceholderNode>>);
+        impl NodeVisitorBase for V {
+            fn visit_placeholder(&mut self, node: &Rc<PlaceholderNode>) {
+                self.0 = Some(node.clone());
+            }
+        }
+        let mut v = V(None);
+        for child in self.children.iter_valid(LiveTL) {
+            child.node.clone().node_visit_dyn(&mut v);
+            if let Some(p) = v.0.take() {
+                return Ok(p);
+            }
+        }
+        bail!(
+            "container {} does not have a placeholder child",
+            self.node_id()
+        )
     }
 }

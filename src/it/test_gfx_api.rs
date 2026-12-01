@@ -27,6 +27,7 @@ use crate::gfx_api::ReleaseSync;
 use crate::gfx_api::ResetStatus;
 use crate::gfx_api::ShmGfxTexture;
 use crate::gfx_api::ShmMemory;
+use crate::it::test_backend::TestrunSetupOptions;
 use crate::rect::Rect;
 use crate::rect::Region;
 use crate::syncobj::SyncobjCtx;
@@ -94,13 +95,15 @@ pub struct TestGfxCtx {
     udmabuf: Rc<Allocator>,
     drm: Option<Drm>,
     syncobj_ctx: Option<Rc<SyncobjCtx>>,
+    render_node: Option<Rc<CString>>,
+    supports_invalid_modifier: bool,
 }
 
 impl TestGfxCtx {
     pub fn new(
         udmabuf: &Rc<Udmabuf>,
         drm_device_id: Option<DrmDeviceId>,
-        need_syncobj: bool,
+        options: &TestrunSetupOptions,
     ) -> Result<Rc<Self>, GfxError> {
         let mut drm = None;
         if let Some(id) = drm_device_id {
@@ -128,7 +131,9 @@ impl TestGfxCtx {
                 .map(Rc::new)
                 .map_err(TestGfxError::CreateAllocator)?,
             drm,
-            syncobj_ctx: need_syncobj.then(create_syncobj_ctx).flatten(),
+            syncobj_ctx: options.need_syncobj.then(create_syncobj_ctx).flatten(),
+            render_node: options.render_node.map(|n| Rc::new(n.to_owned())),
+            supports_invalid_modifier: options.supports_invalid_modifier,
         }))
     }
 
@@ -204,7 +209,7 @@ impl GfxContext for TestGfxCtx {
     }
 
     fn render_node(&self) -> Option<Rc<CString>> {
-        None
+        self.render_node.clone()
     }
 
     fn formats(&self) -> &Rc<BHashMap<u32, GfxFormat>> {
@@ -336,6 +341,10 @@ impl GfxContext for TestGfxCtx {
         _height: i32,
     ) -> Result<Rc<dyn GfxBlendBuffer>, GfxError> {
         Err(GfxError(Box::new(TestGfxError::NoBlendBuffer)))
+    }
+
+    fn supports_invalid_modifier(&self) -> bool {
+        self.supports_invalid_modifier
     }
 }
 
@@ -484,25 +493,26 @@ impl GfxFramebuffer for TestGfxFb {
         _blend_cd: &Rc<ColorDescription>,
         _sync: &[FdSync],
     ) -> Result<Option<FdSync>, GfxError> {
-        let fb_points = |width: i32, height: i32, rect: &FramebufferRect| {
+        let fb_points_unclamped = |width: i32, height: i32, rect: &FramebufferRect| {
             let points = rect.to_points();
             let x1 = points[1][0];
             let y1 = points[1][1];
             let x2 = points[2][0];
             let y2 = points[2][1];
-            let x1 = (((x1 + 1.0) * width as f32 / 2.0).round() as i32)
-                .max(0)
-                .min(width);
-            let x2 = (((x2 + 1.0) * width as f32 / 2.0).round() as i32)
-                .max(0)
-                .min(width);
-            let y1 = (((y1 + 1.0) * height as f32 / 2.0).round() as i32)
-                .max(0)
-                .min(height);
-            let y2 = (((y2 + 1.0) * height as f32 / 2.0).round() as i32)
-                .max(0)
-                .min(height);
+            let x1 = ((x1 + 1.0) * width as f32 / 2.0).round() as i32;
+            let x2 = ((x2 + 1.0) * width as f32 / 2.0).round() as i32;
+            let y1 = ((y1 + 1.0) * height as f32 / 2.0).round() as i32;
+            let y2 = ((y2 + 1.0) * height as f32 / 2.0).round() as i32;
             (x1, y1, x2, y2)
+        };
+        let fb_points = |width: i32, height: i32, rect: &FramebufferRect| {
+            let (x1, y1, x2, y2) = fb_points_unclamped(width, height, rect);
+            (
+                x1.max(0).min(width),
+                y1.max(0).min(height),
+                x2.max(0).min(width),
+                y2.max(0).min(height),
+            )
         };
         let apply = |data: *mut u8,
                      width: i32,
@@ -558,6 +568,8 @@ impl GfxFramebuffer for TestGfxFb {
                 if fb_x1 >= fb_x2 || fb_y1 >= fb_y2 {
                     return Ok(());
                 }
+                let (ufb_x1, ufb_y1, ufb_x2, ufb_y2) =
+                    fb_points_unclamped(width, height, &c.target);
                 let mut copy = |t_data: *const u8,
                                 t_width: i32,
                                 t_height: i32,
@@ -581,9 +593,9 @@ impl GfxFramebuffer for TestGfxFb {
                                 .min(t_size - 1)
                         };
                     for f_y in fb_y1..fb_y2 {
-                        let t_y = nearest(f_y, fb_y1, fb_y2, t_y1, t_y2, t_height);
+                        let t_y = nearest(f_y, ufb_y1, ufb_y2, t_y1, t_y2, t_height);
                         for f_x in fb_x1..fb_x2 {
-                            let t_x = nearest(f_x, fb_x1, fb_x2, t_x1, t_x2, t_width);
+                            let t_x = nearest(f_x, ufb_x1, ufb_x2, t_x1, t_x2, t_width);
                             let [b, g, r, mut a] = t_data
                                 .add((t_y * t_stride + t_x * 4) as usize)
                                 .cast::<[u8; 4]>()

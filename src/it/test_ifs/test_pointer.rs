@@ -14,6 +14,10 @@ pub struct TestPointer {
     pub enter: TEEH<Enter>,
     pub motion: TEEH<Motion>,
     pub button: TEEH<Button>,
+    pub axis: TEEH<Axis>,
+    pub axis_source: TEEH<AxisSource>,
+    pub axis_stop: TEEH<AxisStop>,
+    pub axis_value120: TEEH<AxisValue120>,
     pub axis_relative_direction: TEEH<AxisRelativeDirection>,
 }
 
@@ -60,7 +64,8 @@ impl WlPointerEventHandler for TestPointer {
         Ok(())
     }
 
-    fn axis(&self, _ev: Axis, _slf: &Rc<Self>) -> Result<(), Self::Error> {
+    fn axis(&self, ev: Axis, _slf: &Rc<Self>) -> Result<(), Self::Error> {
+        self.axis.push(ev);
         Ok(())
     }
 
@@ -68,11 +73,13 @@ impl WlPointerEventHandler for TestPointer {
         Ok(())
     }
 
-    fn axis_source(&self, _ev: AxisSource, _slf: &Rc<Self>) -> Result<(), Self::Error> {
+    fn axis_source(&self, ev: AxisSource, _slf: &Rc<Self>) -> Result<(), Self::Error> {
+        self.axis_source.push(ev);
         Ok(())
     }
 
-    fn axis_stop(&self, _ev: AxisStop, _slf: &Rc<Self>) -> Result<(), Self::Error> {
+    fn axis_stop(&self, ev: AxisStop, _slf: &Rc<Self>) -> Result<(), Self::Error> {
+        self.axis_stop.push(ev);
         Ok(())
     }
 
@@ -80,7 +87,8 @@ impl WlPointerEventHandler for TestPointer {
         Ok(())
     }
 
-    fn axis_value120(&self, _ev: AxisValue120, _slf: &Rc<Self>) -> Result<(), Self::Error> {
+    fn axis_value120(&self, ev: AxisValue120, _slf: &Rc<Self>) -> Result<(), Self::Error> {
+        self.axis_value120.push(ev);
         Ok(())
     }
 

@@ -39,10 +39,19 @@ use crate::format::XRGB8888;
 use crate::gfx_api::GfxApi;
 use crate::gfx_api::GfxError;
 use crate::ifs::wl_output::OutputId;
+use crate::ifs::wl_seat::tablet::TabletInit;
+use crate::ifs::wl_seat::tablet::TabletTool2dChange;
+use crate::ifs::wl_seat::tablet::TabletToolCapability;
+use crate::ifs::wl_seat::tablet::TabletToolChanges;
+use crate::ifs::wl_seat::tablet::TabletToolInit;
+use crate::ifs::wl_seat::tablet::TabletToolPositionChange;
+use crate::ifs::wl_seat::tablet::TabletToolType;
+use crate::ifs::wl_seat::tablet::ToolButtonState;
 use crate::it::test_error::TestResult;
 use crate::it::test_gfx_api::TestGfxCtx;
 use crate::it::test_utils::test_expected_event::TEEH;
 use crate::state::State;
+use crate::tree::TreeTimeline::LiveTL;
 use crate::udmabuf::Udmabuf;
 use crate::udmabuf::UdmabufError;
 use crate::utils::bhash::BHashMap;
@@ -59,6 +68,7 @@ use jay_proc::GetLiveness;
 use std::any::Any;
 use std::cell::Cell;
 use std::cell::RefCell;
+use std::ffi::CStr;
 use std::pin::Pin;
 use std::rc::Rc;
 use thiserror::Error;
@@ -75,6 +85,8 @@ pub enum TestBackendError {
 #[derive(Copy, Clone, Debug, Default)]
 pub struct TestrunSetupOptions {
     pub need_syncobj: bool,
+    pub render_node: Option<&'static CStr>,
+    pub supports_invalid_modifier: bool,
 }
 
 #[derive(GetLiveness)]
@@ -130,6 +142,8 @@ impl TestBackend {
             damage_calls: NumCell::new(0),
             state: RefCell::new(bcs.clone()),
             scanout_formats: Default::default(),
+            gamma_lut_size: Default::default(),
+            fail_transactions: Default::default(),
         });
         let default_mouse = Rc::new(TestBackendMouse {
             common: TestInputDeviceCommon {
@@ -228,6 +242,37 @@ impl TestBackend {
         Ok(())
     }
 
+    pub fn create_tablet(&self, name: &str) -> Rc<TestBackendTablet> {
+        let tablet = Rc::new(TestBackendTablet {
+            common: TestInputDeviceCommon {
+                id: self.state.input_device_ids.next(),
+                removed: Default::default(),
+                events: Default::default(),
+                on_change: Default::default(),
+                capabilities: {
+                    let chm = CopyHashMap::new();
+                    chm.set(InputDeviceCapability::TabletTool, ());
+                    chm
+                },
+                name: Rc::new(name.to_string()),
+                state: self.state.clone(),
+            },
+            init: TabletInit {
+                id: self.state.tablet_ids.next(),
+                group: self.state.input_device_group_ids.next(),
+                name: name.to_string(),
+                pid: 0x1234,
+                vid: 0x5678,
+                bustype: Some(3),
+                path: format!("/dev/input/{name}"),
+            },
+        });
+        self.state
+            .backend_events
+            .push(BackendEvent::NewInputDevice(tablet.clone()));
+        tablet
+    }
+
     fn create_render_context(&self, options: TestrunSetupOptions) -> Result<(), TestBackendError> {
         let udmabuf = Udmabuf::new()
             .map(Rc::new)
@@ -235,7 +280,7 @@ impl TestBackend {
         let ctx = match TestGfxCtx::new(
             &udmabuf,
             self.default_drm_dev.as_ref().map(|v| v.id),
-            options.need_syncobj,
+            &options,
         ) {
             Ok(ctx) => ctx,
             Err(e) => return Err(TestBackendError::RenderContext(e)),
@@ -273,6 +318,8 @@ pub struct TestConnector {
     pub damage_calls: NumCell<u32>,
     pub state: RefCell<BackendConnectorState>,
     pub scanout_formats: CloneCell<Option<ScanoutFormats>>,
+    pub gamma_lut_size: Cell<Option<u32>>,
+    pub fail_transactions: Cell<bool>,
 }
 
 impl Connector for TestConnector {
@@ -316,11 +363,20 @@ impl Connector for TestConnector {
     fn create_transaction(
         &self,
     ) -> Result<Box<dyn BackendConnectorTransaction>, BackendConnectorTransactionError> {
+        if self.fail_transactions.get() {
+            return Err(BackendConnectorTransactionError::TransactionsNotSupported(
+                self.kernel_id,
+            ));
+        }
         Ok(Box::new(TestBackendTransaction::default()))
     }
 
     fn scanout_formats(&self) -> Option<ScanoutFormats> {
         self.scanout_formats.get()
+    }
+
+    fn gamma_lut_size(&self) -> Option<u32> {
+        self.gamma_lut_size.get()
     }
 }
 
@@ -457,6 +513,70 @@ impl TestBackendMouse {
             time_usec: self.common.state.now_usec(),
         });
     }
+
+    pub fn swipe_begin(&self, finger_count: u32) {
+        self.common.event(InputEvent::SwipeBegin {
+            time_usec: self.common.state.now_usec(),
+            finger_count,
+        });
+    }
+
+    pub fn swipe_update(&self, dx: Fixed, dy: Fixed) {
+        self.common.event(InputEvent::SwipeUpdate {
+            time_usec: self.common.state.now_usec(),
+            dx,
+            dy,
+            dx_unaccelerated: dx,
+            dy_unaccelerated: dy,
+        });
+    }
+
+    pub fn swipe_end(&self, cancelled: bool) {
+        self.common.event(InputEvent::SwipeEnd {
+            time_usec: self.common.state.now_usec(),
+            cancelled,
+        });
+    }
+
+    pub fn pinch_begin(&self, finger_count: u32) {
+        self.common.event(InputEvent::PinchBegin {
+            time_usec: self.common.state.now_usec(),
+            finger_count,
+        });
+    }
+
+    pub fn pinch_update(&self, dx: Fixed, dy: Fixed, scale: Fixed, rotation: Fixed) {
+        self.common.event(InputEvent::PinchUpdate {
+            time_usec: self.common.state.now_usec(),
+            dx,
+            dy,
+            dx_unaccelerated: dx,
+            dy_unaccelerated: dy,
+            scale,
+            rotation,
+        });
+    }
+
+    pub fn pinch_end(&self, cancelled: bool) {
+        self.common.event(InputEvent::PinchEnd {
+            time_usec: self.common.state.now_usec(),
+            cancelled,
+        });
+    }
+
+    pub fn hold_begin(&self, finger_count: u32) {
+        self.common.event(InputEvent::HoldBegin {
+            time_usec: self.common.state.now_usec(),
+            finger_count,
+        });
+    }
+
+    pub fn hold_end(&self, cancelled: bool) {
+        self.common.event(InputEvent::HoldEnd {
+            time_usec: self.common.state.now_usec(),
+            cancelled,
+        });
+    }
 }
 
 pub struct TestBackendKb {
@@ -489,6 +609,121 @@ impl TestBackendKb {
             kb: self.clone(),
             key,
         }
+    }
+}
+
+pub struct TestBackendTablet {
+    pub common: TestInputDeviceCommon,
+    pub init: TabletInit,
+}
+
+pub struct TestBackendTabletTool {
+    pub tablet: Rc<TestBackendTablet>,
+    pub init: TabletToolInit,
+}
+
+impl TestBackendTablet {
+    pub fn add_tool(
+        self: &Rc<Self>,
+        type_: TabletToolType,
+        capabilities: Vec<TabletToolCapability>,
+    ) -> TestBackendTabletTool {
+        let state = &self.common.state;
+        let init = TabletToolInit {
+            tablet_id: self.init.id,
+            id: state.tablet_tool_ids.next(),
+            type_,
+            hardware_serial: 0xabcd,
+            hardware_id_wacom: 0x802,
+            capabilities,
+        };
+        self.common.event(InputEvent::TabletToolAdded {
+            time_usec: state.now_usec(),
+            init: Box::new(init.clone()),
+        });
+        TestBackendTabletTool {
+            tablet: self.clone(),
+            init,
+        }
+    }
+
+    pub fn remove(&self) {
+        self.common.removed.set(true);
+        if let Some(oc) = self.common.on_change.get() {
+            oc();
+        }
+    }
+}
+
+impl TestBackendTabletTool {
+    fn changes(&self, changes: TabletToolChanges) {
+        let common = &self.tablet.common;
+        common.event(InputEvent::TabletToolChanged {
+            time_usec: common.state.now_usec(),
+            id: self.init.id,
+            changes: Box::new(changes),
+        });
+    }
+
+    pub fn move_to(&self, x_normed: f64, y_normed: f64) {
+        self.changes(TabletToolChanges {
+            pos: Some(TabletTool2dChange {
+                x: TabletToolPositionChange {
+                    x: x_normed,
+                    dx: 0.0,
+                },
+                y: TabletToolPositionChange {
+                    x: y_normed,
+                    dx: 0.0,
+                },
+            }),
+            ..Default::default()
+        });
+    }
+
+    pub fn move_to_abs(&self, x: f64, y: f64) {
+        let rect = self.tablet.common.state.root.node_state[LiveTL]
+            .extents
+            .get();
+        self.move_to(
+            (x - rect.x1() as f64) / rect.width() as f64,
+            (y - rect.y1() as f64) / rect.height() as f64,
+        );
+    }
+
+    pub fn set_down(&self, down: bool) {
+        self.changes(TabletToolChanges {
+            down: Some(down),
+            ..Default::default()
+        });
+    }
+
+    pub fn button(&self, button: u32, state: ToolButtonState) {
+        let common = &self.tablet.common;
+        common.event(InputEvent::TabletToolButton {
+            time_usec: common.state.now_usec(),
+            id: self.init.id,
+            button,
+            state,
+        });
+    }
+
+    pub fn remove(&self) {
+        let common = &self.tablet.common;
+        common.event(InputEvent::TabletToolRemoved {
+            time_usec: common.state.now_usec(),
+            id: self.init.id,
+        });
+    }
+}
+
+impl TestInputDevice for TestBackendTablet {
+    fn common(&self) -> &TestInputDeviceCommon {
+        &self.common
+    }
+
+    fn tablet_info(&self) -> Option<Box<TabletInit>> {
+        Some(Box::new(self.init.clone()))
     }
 }
 
@@ -597,6 +832,10 @@ trait TestInputDevice: InputDevice {
     fn set_disable_while_typing(&self, enabled: bool) {
         let _ = enabled;
     }
+
+    fn tablet_info(&self) -> Option<Box<TabletInit>> {
+        None
+    }
 }
 
 impl<T: TestInputDevice> InputDevice for T {
@@ -686,6 +925,10 @@ impl<T: TestInputDevice> InputDevice for T {
 
     fn set_disable_while_typing(&self, enabled: bool) {
         <Self as TestInputDevice>::set_disable_while_typing(self, enabled);
+    }
+
+    fn tablet_info(&self) -> Option<Box<TabletInit>> {
+        <Self as TestInputDevice>::tablet_info(self)
     }
 }
 
