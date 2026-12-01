@@ -30,7 +30,6 @@ impl TestInputMethod {
             .send_zwp_input_method_v2_commit(self.id, self.done_received.get());
     }
 
-    #[expect(unused)]
     pub fn grab(&self) -> Rc<TestInputMethodKeyboardGrab> {
         let client = &self.client;
         let id = client.send_zwp_input_method_v2_grab_keyboard(self.id);

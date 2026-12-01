@@ -18,6 +18,7 @@ pub struct TestKeyboard {
     pub enter: TEEH<TestEnterEvent>,
     pub leave: TEEH<Leave>,
     pub event_id: NumCell<usize>,
+    pub repeat_info: TEEH<RepeatInfo>,
 }
 
 synthetic_event_handler!(TestKeyboard);
@@ -54,7 +55,8 @@ impl WlKeyboardEventHandler for TestKeyboard {
         Ok(())
     }
 
-    fn repeat_info(&self, _ev: RepeatInfo, _slf: &Rc<Self>) -> Result<(), Self::Error> {
+    fn repeat_info(&self, ev: RepeatInfo, _slf: &Rc<Self>) -> Result<(), Self::Error> {
+        self.repeat_info.push(ev);
         Ok(())
     }
 }

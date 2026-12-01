@@ -13,6 +13,20 @@ impl TestDataOffer {
     pub fn destroy(&self) {
         self.client.send_wl_data_offer_destroy(self.id);
     }
+
+    pub fn accept(&self, serial: u32, mime_type: Option<&str>) {
+        self.client
+            .send_wl_data_offer_accept(self.id, serial, mime_type);
+    }
+
+    pub fn set_actions(&self, actions: u32, preferred: u32) {
+        self.client
+            .send_wl_data_offer_set_actions(self.id, actions, preferred);
+    }
+
+    pub fn finish(&self) {
+        self.client.send_wl_data_offer_finish(self.id);
+    }
 }
 
 synthetic_event_handler!(TestDataOffer);

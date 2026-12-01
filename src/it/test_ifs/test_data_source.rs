@@ -11,6 +11,8 @@ pub struct TestDataSource {
     pub id: WlDataSourceId,
     pub client: Rc<Client>,
     pub sends: TEEH<(String, Rc<OwnedFd>)>,
+    pub cancelled: TEEH<Cancelled>,
+    pub dnd_drop_performed: TEEH<DndDropPerformed>,
 }
 
 impl TestDataSource {
@@ -21,6 +23,10 @@ impl TestDataSource {
     pub fn set_actions(&self, actions: u32) {
         self.client
             .send_wl_data_source_set_actions(self.id, actions);
+    }
+
+    pub fn destroy(&self) {
+        self.client.send_wl_data_source_destroy(self.id);
     }
 }
 
@@ -38,15 +44,13 @@ impl WlDataSourceEventHandler for TestDataSource {
         Ok(())
     }
 
-    fn cancelled(&self, _ev: Cancelled, _slf: &Rc<Self>) -> Result<(), Self::Error> {
+    fn cancelled(&self, ev: Cancelled, _slf: &Rc<Self>) -> Result<(), Self::Error> {
+        self.cancelled.push(ev);
         Ok(())
     }
 
-    fn dnd_drop_performed(
-        &self,
-        _ev: DndDropPerformed,
-        _slf: &Rc<Self>,
-    ) -> Result<(), Self::Error> {
+    fn dnd_drop_performed(&self, ev: DndDropPerformed, _slf: &Rc<Self>) -> Result<(), Self::Error> {
+        self.dnd_drop_performed.push(ev);
         Ok(())
     }
 
@@ -67,6 +71,8 @@ impl TestClient {
             id,
             client: client.clone(),
             sends: Rc::new(Default::default()),
+            cancelled: Default::default(),
+            dnd_drop_performed: Default::default(),
         });
         client.set_synthetic_event_handler(id, &source);
         source

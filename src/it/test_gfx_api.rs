@@ -8,6 +8,8 @@ use crate::format::XRGB8888;
 use crate::gfx_api::AcquireSync;
 use crate::gfx_api::AsyncShmGfxTexture;
 use crate::gfx_api::AsyncShmGfxTextureCallback;
+use crate::gfx_api::AsyncShmGfxTextureTransferCancellable;
+use crate::gfx_api::BufferResvUser;
 use crate::gfx_api::CopyTexture;
 use crate::gfx_api::FdSync;
 use crate::gfx_api::FillRect;
@@ -31,6 +33,7 @@ use crate::it::test_backend::TestrunSetupOptions;
 use crate::rect::Rect;
 use crate::rect::Region;
 use crate::syncobj::SyncobjCtx;
+use crate::syncobj::SyncobjError;
 use crate::theme::Color;
 use crate::udmabuf::Udmabuf;
 use crate::utils::bhash::BHashMap;
@@ -56,6 +59,7 @@ use std::ffi::CString;
 use std::fmt::Debug;
 use std::fmt::Formatter;
 use std::io;
+use std::mem;
 use std::ops::Deref;
 use std::os::unix::ffi::OsStrExt;
 use std::ptr;
@@ -82,6 +86,14 @@ enum TestGfxError {
     CreateDrm(#[source] DrmError),
     #[error("Could not create an allocator")]
     CreateAllocator(#[source] AllocatorError),
+    #[error("Creating dmabuf framebuffers has been disabled")]
+    DmabufFbDisabled,
+    #[error("Rendering has been disabled")]
+    RenderDisabled,
+    #[error("The deferred upload failed")]
+    DeferredUploadFailed,
+    #[error("Could not create a sync file")]
+    CreateSyncFile(#[source] SyncobjError),
 }
 
 impl From<TestGfxError> for GfxError {
@@ -97,6 +109,55 @@ pub struct TestGfxCtx {
     syncobj_ctx: Option<Rc<SyncobjCtx>>,
     render_node: Option<Rc<CString>>,
     supports_invalid_modifier: bool,
+    pub fail_dmabuf_fb: Cell<bool>,
+    pub fail_render: Rc<Cell<bool>>,
+    supports_alpha_modes: bool,
+    fast_ram_access: bool,
+    deferred_shm_uploads: Option<Rc<TestDeferredShmUploads>>,
+    render_sync: Option<Rc<TestRenderSync>>,
+}
+
+struct TestRenderSync {
+    ctx: Rc<SyncobjCtx>,
+    user: BufferResvUser,
+}
+
+#[derive(Default)]
+pub struct TestDeferredShmUploads {
+    next_id: Cell<u64>,
+    pending: RefCell<Vec<(u64, Rc<dyn AsyncShmGfxTextureCallback>)>>,
+}
+
+impl TestDeferredShmUploads {
+    pub fn num_pending(&self) -> usize {
+        self.pending.borrow().len()
+    }
+
+    pub fn complete(&self, mut res: impl FnMut() -> Result<(), GfxError>) -> usize {
+        let pending = mem::take(&mut *self.pending.borrow_mut());
+        let n = pending.len();
+        for (_, callback) in pending {
+            callback.completed(res());
+        }
+        n
+    }
+
+    pub fn fail(&self) -> usize {
+        self.complete(|| Err(TestGfxError::DeferredUploadFailed.into()))
+    }
+
+    fn defer(self: &Rc<Self>, callback: Rc<dyn AsyncShmGfxTextureCallback>) -> PendingShmTransfer {
+        let id = self.next_id.get();
+        self.next_id.set(id + 1);
+        self.pending.borrow_mut().push((id, callback));
+        PendingShmTransfer::new(self.clone(), id)
+    }
+}
+
+impl AsyncShmGfxTextureTransferCancellable for TestDeferredShmUploads {
+    fn cancel(&self, id: u64) {
+        self.pending.borrow_mut().retain(|(i, _)| *i != id);
+    }
 }
 
 impl TestGfxCtx {
@@ -115,26 +176,55 @@ impl TestGfxCtx {
         modifiers.insert(LINEAR_MODIFIER);
         let mut formats = BHashMap::default();
         for f in [XRGB8888, ARGB8888] {
+            let mut write_modifiers = modifiers.clone();
+            if f == XRGB8888 {
+                if options.no_xrgb8888 {
+                    continue;
+                }
+                if let Some(mods) = options.xrgb8888_write_modifiers {
+                    write_modifiers = mods.iter().copied().collect();
+                }
+            }
             formats.insert(
                 f.drm,
                 GfxFormat {
                     format: f,
                     read_modifiers: modifiers.clone(),
-                    write_modifiers: modifiers.clone(),
+                    write_modifiers,
                     supports_shm: true,
                 },
             );
         }
+        let syncobj_ctx = options.need_syncobj.then(create_syncobj_ctx).flatten();
+        let render_sync = match (&syncobj_ctx, options.render_sync_files) {
+            (Some(ctx), true) => Some(Rc::new(TestRenderSync {
+                ctx: ctx.clone(),
+                user: Default::default(),
+            })),
+            _ => None,
+        };
         Ok(Rc::new(Self {
             formats: Rc::new(formats),
             udmabuf: Allocator::new(None, &udmabuf.fd)
                 .map(Rc::new)
                 .map_err(TestGfxError::CreateAllocator)?,
             drm,
-            syncobj_ctx: options.need_syncobj.then(create_syncobj_ctx).flatten(),
+            syncobj_ctx,
             render_node: options.render_node.map(|n| Rc::new(n.to_owned())),
             supports_invalid_modifier: options.supports_invalid_modifier,
+            fail_dmabuf_fb: Cell::new(false),
+            fail_render: Default::default(),
+            supports_alpha_modes: options.supports_alpha_modes,
+            fast_ram_access: !options.slow_ram_access,
+            deferred_shm_uploads: options
+                .defer_shm_uploads
+                .then(|| Rc::new(TestDeferredShmUploads::default())),
+            render_sync,
         }))
+    }
+
+    pub fn deferred_shm_uploads(&self) -> Option<Rc<TestDeferredShmUploads>> {
+        self.deferred_shm_uploads.clone()
     }
 
     fn create_img(&self, buf: &Rc<DmaBuf>) -> Result<Rc<TestGfxImage>, TestGfxError> {
@@ -217,13 +307,18 @@ impl GfxContext for TestGfxCtx {
     }
 
     fn fast_ram_access(&self) -> bool {
-        true
+        self.fast_ram_access
     }
 
     fn dmabuf_fb(self: Rc<Self>, buf: &Rc<DmaBuf>) -> Result<Rc<dyn GfxFramebuffer>, GfxError> {
+        if self.fail_dmabuf_fb.get() {
+            return Err(TestGfxError::DmabufFbDisabled.into());
+        }
         Ok(Rc::new(TestGfxFb {
             staging: RefCell::new(vec![Color::TRANSPARENT; (buf.width * buf.height) as usize]),
             img: self.create_img(buf)?,
+            fail_render: self.fail_render.clone(),
+            render_sync: self.render_sync.clone(),
         }))
     }
 
@@ -254,6 +349,7 @@ impl GfxContext for TestGfxCtx {
             height,
             stride,
             format,
+            deferred_uploads: None,
         })))
     }
 
@@ -273,6 +369,7 @@ impl GfxContext for TestGfxCtx {
             height,
             stride,
             format,
+            deferred_uploads: self.deferred_shm_uploads.clone(),
         })))
     }
 
@@ -304,8 +401,11 @@ impl GfxContext for TestGfxCtx {
                 height,
                 stride,
                 format,
+                deferred_uploads: None,
             })),
             staging: RefCell::new(vec![Color::TRANSPARENT; (width * height) as usize]),
+            fail_render: self.fail_render.clone(),
+            render_sync: self.render_sync.clone(),
         }))
     }
 
@@ -323,10 +423,13 @@ impl GfxContext for TestGfxCtx {
             height,
             stride,
             format,
+            deferred_uploads: None,
         }));
         let fb = Rc::new(TestGfxFb {
             img: img.clone(),
             staging: RefCell::new(vec![Color::TRANSPARENT; (width * height) as usize]),
+            fail_render: self.fail_render.clone(),
+            render_sync: self.render_sync.clone(),
         });
         Ok((fb, img))
     }
@@ -346,6 +449,10 @@ impl GfxContext for TestGfxCtx {
     fn supports_invalid_modifier(&self) -> bool {
         self.supports_invalid_modifier
     }
+
+    fn supports_alpha_modes(&self) -> bool {
+        self.supports_alpha_modes
+    }
 }
 
 enum TestGfxImage {
@@ -356,6 +463,8 @@ enum TestGfxImage {
 struct TestGfxFb {
     img: Rc<TestGfxImage>,
     staging: RefCell<Vec<Color>>,
+    fail_render: Rc<Cell<bool>>,
+    render_sync: Option<Rc<TestRenderSync>>,
 }
 
 struct TestShmGfxImage {
@@ -364,6 +473,7 @@ struct TestShmGfxImage {
     height: i32,
     stride: i32,
     format: &'static Format,
+    deferred_uploads: Option<Rc<TestDeferredShmUploads>>,
 }
 
 struct TestDmaBufGfxImage {
@@ -431,10 +541,17 @@ impl GfxTexture for TestGfxImage {
 impl ShmGfxTexture for TestGfxImage {}
 
 impl AsyncShmGfxTexture for TestGfxImage {
+    fn staging_size(&self) -> usize {
+        match self {
+            TestGfxImage::Shm(shm) => shm.data.borrow().len(),
+            TestGfxImage::DmaBuf(_) => 0,
+        }
+    }
+
     fn async_upload(
         self: Rc<Self>,
         _staging: &Rc<dyn GfxStagingBuffer>,
-        _callback: Rc<dyn AsyncShmGfxTextureCallback>,
+        callback: Rc<dyn AsyncShmGfxTextureCallback>,
         mem: Rc<dyn ShmMemory>,
         _damage: Region,
     ) -> Result<Option<PendingShmTransfer>, GfxError> {
@@ -443,7 +560,13 @@ impl AsyncShmGfxTexture for TestGfxImage {
             res = self.clone().sync_upload(d, Region::default());
         })
         .map_err(TestGfxError::AccessFailed)?;
-        res.map(|_| None)
+        res?;
+        if let TestGfxImage::Shm(shm) = &*self
+            && let Some(deferred) = &shm.deferred_uploads
+        {
+            return Ok(Some(deferred.defer(callback)));
+        }
+        Ok(None)
     }
 
     fn sync_upload(self: Rc<Self>, mem: &[Cell<u8>], _damage: Region) -> Result<(), GfxError> {
@@ -493,6 +616,9 @@ impl GfxFramebuffer for TestGfxFb {
         _blend_cd: &Rc<ColorDescription>,
         _sync: &[FdSync],
     ) -> Result<Option<FdSync>, GfxError> {
+        if self.fail_render.get() {
+            return Err(TestGfxError::RenderDisabled.into());
+        }
         let fb_points_unclamped = |width: i32, height: i32, rect: &FramebufferRect| {
             let points = rect.to_points();
             let x1 = points[1][0];
@@ -662,7 +788,23 @@ impl GfxFramebuffer for TestGfxFb {
                 )?;
             }
         }
-        Ok(None)
+        let Some(render_sync) = &self.render_sync else {
+            return Ok(None);
+        };
+        let file = render_sync
+            .ctx
+            .create_signaled_sync_file()
+            .map_err(TestGfxError::CreateSyncFile)?;
+        let sync = FdSync::SyncFile(file);
+        for op in ops {
+            if let GfxApiOp::CopyTexture(ct) = op
+                && ct.release_sync != ReleaseSync::None
+                && let Some(resv) = &ct.buffer_resv
+            {
+                resv.set_sync(render_sync.user, &sync);
+            }
+        }
+        Ok(Some(sync))
     }
 
     fn format(&self) -> &'static Format {

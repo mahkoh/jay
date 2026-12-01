@@ -1,9 +1,12 @@
 pub mod test_container_node_ext;
 pub mod test_dfs;
+pub mod test_ei_client;
 pub mod test_expected_event;
 pub mod test_ouput_node_ext;
 pub mod test_placeholder_node_ext;
 pub mod test_popup;
+pub mod test_randr;
+pub mod test_simple_im;
 pub mod test_surface_ext;
 pub mod test_tile_drag;
 pub mod test_toplevel_node_ext;

@@ -19,6 +19,7 @@ pub struct TestPointer {
     pub axis_stop: TEEH<AxisStop>,
     pub axis_value120: TEEH<AxisValue120>,
     pub axis_relative_direction: TEEH<AxisRelativeDirection>,
+    pub warp: TEEH<Warp>,
 }
 
 impl TestPointer {
@@ -101,7 +102,8 @@ impl WlPointerEventHandler for TestPointer {
         Ok(())
     }
 
-    fn warp(&self, _ev: Warp, _slf: &Rc<Self>) -> Result<(), Self::Error> {
+    fn warp(&self, ev: Warp, _slf: &Rc<Self>) -> Result<(), Self::Error> {
+        self.warp.push(ev);
         Ok(())
     }
 }

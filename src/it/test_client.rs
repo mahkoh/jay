@@ -92,6 +92,7 @@ pub trait TestClientExt {
     ) -> T;
     fn create_single_pixel_buffer(self: &Rc<Self>, color: Color) -> Rc<TestBuffer>;
     async fn get_default_seat(self: &Rc<Self>) -> TestResult<DefaultSeat>;
+    async fn get_default_seat2(self: &Rc<Self>, version: u32) -> TestResult<DefaultSeat>;
     async fn screenshot_qoi(self: &Rc<Self>, include_cursor: bool) -> Result<Vec<u8>, TestError>;
     async fn create_surface(self: &Rc<Self>) -> TestResult<Rc<TestSurface>>;
     fn get_viewport(self: &Rc<Self>, surface: &TestSurface) -> Rc<TestViewport>;
@@ -150,6 +151,10 @@ impl TestClientExt for Client {
     }
 
     async fn get_default_seat(self: &Rc<Self>) -> TestResult<DefaultSeat> {
+        self.get_default_seat2(9).await
+    }
+
+    async fn get_default_seat2(self: &Rc<Self>, version: u32) -> TestResult<DefaultSeat> {
         let seat = 'get_seat: {
             for seat in self.state.globals.seats.lock().values() {
                 if seat.seat_name() == "default" {
@@ -158,7 +163,7 @@ impl TestClientExt for Client {
             }
             bail!("Default seat not found");
         };
-        let id = self.bind_global(seat.name(), WlSeat, 9);
+        let id = self.bind_global(seat.name(), WlSeat, version);
         let tseat = Rc::new(TestSeat {
             id,
             client: self.clone(),
