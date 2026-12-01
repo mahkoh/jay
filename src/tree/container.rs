@@ -3352,8 +3352,8 @@ impl ToplevelNodeBase for ContainerNode {
 
     fn tl_destroy_impl(self: &Rc<Self>) {
         mem::take(self.cursors.borrow_mut().deref_mut());
-        let mut cn = self.child_nodes.borrow_mut();
-        for n in cn.drain_values() {
+        let children: Vec<_> = self.child_nodes.borrow_mut().drain_values().collect();
+        for n in children {
             n.node.clone().tl_destroy_dyn();
         }
     }
