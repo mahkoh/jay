@@ -367,10 +367,7 @@ impl JayCompositorRequestHandler for JayCompositor {
         let seat = if req.seat.is_none() {
             match self.client.state.seat_queue.last() {
                 Some(s) => s.deref().clone(),
-                None => {
-                    obj.done(None);
-                    return Ok(());
-                }
+                None => return Ok(()),
             }
         } else {
             self.client.lookup(req.seat)?.global.clone()
