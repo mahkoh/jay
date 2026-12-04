@@ -108,6 +108,7 @@ pub struct NodeSeatState {
     tablet_tool_foci: SmallMap<TabletToolId, Rc<TabletTool>, 1>,
     ui_drags: SmallMap<SeatId, Rc<WlSeatGlobal>, 1>,
     marks: RefCell<SmallMapMut<SeatId, Marks, 1>>,
+    shortcuts_inhibitors: SmallMap<SeatId, (), 1>,
 }
 
 struct Marks {
@@ -158,12 +159,38 @@ impl NodeSeatState {
             }
         }
         self.kb_foci.insert(seat.id, seat.clone());
+        self.update_shortcuts_inhibited(seat);
         self.kb_foci.len() == 1
     }
 
     pub(super) fn unfocus(&self, seat: &WlSeatGlobal) -> bool {
         self.kb_foci.remove(&seat.id);
+        self.update_shortcuts_inhibited(seat);
         self.kb_foci.len() == 0
+    }
+
+    pub fn add_shortcuts_inhibitor(&self, seat: &WlSeatGlobal) -> bool {
+        if self.shortcuts_inhibitors.insert(seat.id, ()).is_some() {
+            return false;
+        }
+        self.update_shortcuts_inhibited(seat);
+        true
+    }
+
+    pub fn remove_shortcuts_inhibitor(&self, seat: &WlSeatGlobal) {
+        if self.shortcuts_inhibitors.remove(&seat.id).is_some() {
+            self.update_shortcuts_inhibited(seat);
+        }
+    }
+
+    fn update_shortcuts_inhibited(&self, seat: &WlSeatGlobal) {
+        let inhibited =
+            self.kb_foci.contains(&seat.id) && self.shortcuts_inhibitors.contains(&seat.id);
+        if seat.shortcuts_inhibited.replace(inhibited) != inhibited
+            && let Some(config) = seat.state.config.get()
+        {
+            config.shortcuts_inhibited(seat.id(), inhibited);
+        }
     }
 
     pub(super) fn gesture_begin(&self, seat: &Rc<WlSeatGlobal>) {
@@ -331,6 +358,7 @@ impl NodeSeatState {
         self.pointer_foci.remove(&seat.id);
         self.dnd_targets.remove(&seat.id);
         self.pointer_grabs.remove(&seat.id);
+        self.shortcuts_inhibitors.remove(&seat.id);
     }
 
     pub fn clear(&self) {
@@ -338,6 +366,7 @@ impl NodeSeatState {
         self.pointer_foci.clear();
         self.dnd_targets.clear();
         self.pointer_grabs.clear();
+        self.shortcuts_inhibitors.clear();
     }
 }
 
@@ -1394,6 +1423,10 @@ impl WlSeatGlobal {
         {
             sc.repeat = repeat;
         }
+    }
+
+    pub fn shortcuts_inhibited(&self) -> bool {
+        self.shortcuts_inhibited.get()
     }
 
     pub fn trigger_tree_changed(&self, needs_layout: bool) {

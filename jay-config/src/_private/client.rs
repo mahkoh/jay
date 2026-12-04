@@ -96,6 +96,7 @@ use run_on_drop::on_drop;
 use std::cell::Cell;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::collections::VecDeque;
 use std::collections::hash_map::Entry;
 use std::future::Future;
@@ -143,6 +144,7 @@ struct KeyHandler {
     cb: Option<Callback>,
     latched: Vec<Box<dyn FnOnce()>>,
     locked: bool,
+    allow_inhibited: bool,
 }
 
 pub(crate) struct ConfigClient {
@@ -167,6 +169,7 @@ pub(crate) struct ConfigClient {
     on_switch_event: RefCell<HashMap<InputDevice, Callback<SwitchEvent>>>,
     on_unload: Cell<Option<OnDrop<Box<dyn FnOnce()>>>>,
     on_locked: RefCell<Option<Callback<bool>>>,
+    on_shortcuts_inhibit: RefCell<HashMap<Seat, Callback<bool>>>,
     bufs: RefCell<Vec<Vec<u8>>>,
     reload: Cell<bool>,
     read_interests: RefCell<HashMap<PollableId, Interest>>,
@@ -178,6 +181,7 @@ pub(crate) struct ConfigClient {
     client_match_handlers: RefCell<HashMap<ClientMatcher, ClientMatchHandler>>,
     window_match_handlers: RefCell<HashMap<WindowMatcher, WindowMatchHandler>>,
     locked: Cell<bool>,
+    shortcuts_inhibited: RefCell<HashSet<Seat>>,
 
     feat_mod_mask: Cell<bool>,
     feat_show_workspace_on: Cell<bool>,
@@ -319,6 +323,7 @@ pub unsafe extern "C" fn init(
         on_switch_event: Default::default(),
         on_unload: Default::default(),
         on_locked: Default::default(),
+        on_shortcuts_inhibit: Default::default(),
         bufs: Default::default(),
         reload: Cell::new(false),
         read_interests: Default::default(),
@@ -330,6 +335,7 @@ pub unsafe extern "C" fn init(
         client_match_handlers: Default::default(),
         window_match_handlers: Default::default(),
         locked: Default::default(),
+        shortcuts_inhibited: Default::default(),
         feat_mod_mask: Cell::new(false),
         feat_show_workspace_on: Cell::new(false),
         feat_show_workspace_3: Cell::new(false),
@@ -1903,6 +1909,7 @@ impl ConfigClient {
                         cb: None,
                         latched: vec![f],
                         locked: false,
+                        allow_inhibited: false,
                     });
                     true
                 }
@@ -1935,6 +1942,7 @@ impl ConfigClient {
                     o.cb = Some(cb);
                     o.cb_mask = mod_mask;
                     o.locked = false;
+                    o.allow_inhibited = false;
                     let register = o.latched.is_empty() && o.registered_mask != o.cb_mask;
                     if register {
                         o.registered_mask = o.cb_mask;
@@ -1948,6 +1956,7 @@ impl ConfigClient {
                         cb: Some(cb),
                         latched: vec![],
                         locked: false,
+                        allow_inhibited: false,
                     });
                     true
                 }
@@ -1985,6 +1994,16 @@ impl ConfigClient {
         if let Some(bind) = self.key_handlers.borrow_mut().get_mut(&(seat, mod_sym)) {
             bind.locked = locked;
         }
+    }
+
+    pub fn set_bind_allow_inhibited(&self, seat: Seat, mod_sym: ModifiedKeySym, allow: bool) {
+        if let Some(bind) = self.key_handlers.borrow_mut().get_mut(&(seat, mod_sym)) {
+            bind.allow_inhibited = allow;
+        }
+    }
+
+    pub fn on_shortcuts_inhibit<F: FnMut(bool) + 'static>(&self, seat: Seat, f: F) {
+        self.on_shortcuts_inhibit.borrow_mut().insert(seat, cb(f));
     }
 
     pub fn log(&self, level: LogLevel, msg: &str, file: Option<&str>, line: Option<u32>) {
@@ -2732,9 +2751,14 @@ impl ConfigClient {
                 } else {
                     None
                 };
-                (mem::take(&mut kh.latched), cb, kh.locked)
+                (
+                    mem::take(&mut kh.latched),
+                    cb,
+                    kh.locked,
+                    kh.allow_inhibited,
+                )
             });
-        let Some((latched, handler, locked)) = handler else {
+        let Some((latched, handler, locked, allow_inhibited)) = handler else {
             return;
         };
         let was_latched = !latched.is_empty();
@@ -2744,7 +2768,11 @@ impl ConfigClient {
         for latched in latched {
             ignore_panic("latch", latched);
         }
-        if (locked || !self.locked.get())
+        let inhibited = !allow_inhibited && self.shortcuts_inhibited.borrow().contains(&seat);
+        if inhibited {
+            // The server consumes keys that match a shortcut.
+            self.set_forward(seat, true);
+        } else if (locked || !self.locked.get())
             && let Some(handler) = handler
         {
             run_cb("shortcut", &handler, ());
@@ -2964,6 +2992,17 @@ impl ConfigClient {
                 let handler = self.on_locked.borrow().clone();
                 if let Some(handler) = handler {
                     run_cb("locked", &handler, locked);
+                }
+            }
+            ServerMessage::ShortcutsInhibited { seat, inhibited } => {
+                if inhibited {
+                    self.shortcuts_inhibited.borrow_mut().insert(seat);
+                } else {
+                    self.shortcuts_inhibited.borrow_mut().remove(&seat);
+                }
+                let handler = self.on_shortcuts_inhibit.borrow().get(&seat).cloned();
+                if let Some(handler) = handler {
+                    run_cb("shortcuts inhibit", &handler, inhibited);
                 }
             }
         }
