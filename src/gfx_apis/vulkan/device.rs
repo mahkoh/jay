@@ -25,6 +25,7 @@ use ash::Device;
 use ash::ext::descriptor_buffer;
 use ash::ext::descriptor_heap;
 use ash::ext::external_memory_dma_buf;
+use ash::ext::external_semaphore_drm_syncobj;
 use ash::ext::image_drm_format_modifier;
 use ash::ext::physical_device_drm;
 use ash::ext::queue_family_foreign;
@@ -59,6 +60,7 @@ use ash::vk::PhysicalDeviceDriverProperties;
 use ash::vk::PhysicalDeviceDriverPropertiesKHR;
 use ash::vk::PhysicalDeviceDrmPropertiesEXT;
 use ash::vk::PhysicalDeviceDynamicRenderingFeatures;
+use ash::vk::PhysicalDeviceExternalSemaphoreDrmSyncobjFeaturesEXT;
 use ash::vk::PhysicalDeviceExternalSemaphoreInfo;
 use ash::vk::PhysicalDeviceMaintenance5Features;
 use ash::vk::PhysicalDeviceProperties;
@@ -112,6 +114,7 @@ pub struct VulkanDevice {
     pub(super) lost: Cell<bool>,
     pub(super) fast_ram_access: bool,
     supports_timeline_opaque_export: bool,
+    supports_syncobj_export: bool,
     pub(super) descriptor_buffer: Option<Rc<DescriptorBufferDevice>>,
     pub(super) descriptor_heap: Option<Rc<DescriptorHeapDevice>>,
 }
@@ -462,6 +465,7 @@ impl VulkanInstance {
         let features = self.get_features(phy_dev);
         let supports_timeline_opaque_export =
             self.supports_timeline_opaque_export(phy_dev, &features);
+        let supports_syncobj_export = self.supports_syncobj_export(phy_dev, &features, &extensions);
         if !self.supports_semaphore_import(phy_dev) {
             return Err(VulkanError::SyncFileImport);
         }
@@ -476,8 +480,13 @@ impl VulkanInstance {
         if supports_descriptor_buffer {
             enabled_extensions.push(descriptor_buffer::NAME.as_ptr());
         }
+        if supports_syncobj_export {
+            enabled_extensions.push(external_semaphore_drm_syncobj::NAME.as_ptr());
+        }
         let mut semaphore_features = PhysicalDeviceTimelineSemaphoreFeatures::default()
-            .timeline_semaphore(supports_timeline_opaque_export);
+            .timeline_semaphore(supports_timeline_opaque_export || supports_syncobj_export);
+        let mut syncobj_features = PhysicalDeviceExternalSemaphoreDrmSyncobjFeaturesEXT::default()
+            .external_semaphore_drm_syncobj(supports_syncobj_export);
         let mut synchronization2_features =
             PhysicalDeviceSynchronization2Features::default().synchronization2(true);
         let mut dynamic_rendering_features =
@@ -525,6 +534,9 @@ impl VulkanInstance {
             .push_next(&mut uniform_buffer_standard_layout_features)
             .queue_create_infos(&queue_create_infos)
             .enabled_extension_names(&enabled_extensions);
+        if supports_syncobj_export {
+            device_create_info = device_create_info.push_next(&mut syncobj_features);
+        }
         if supports_descriptor_heap || supports_descriptor_buffer {
             device_create_info = device_create_info.push_next(&mut buffer_device_address_features);
         }
@@ -689,6 +701,7 @@ impl VulkanInstance {
             lost: Cell::new(false),
             fast_ram_access,
             supports_timeline_opaque_export,
+            supports_syncobj_export,
             descriptor_buffer: descriptor_buffer.map(Rc::new),
             descriptor_heap: descriptor_heap.map(Rc::new),
         }))
@@ -770,6 +783,10 @@ impl VulkanDeviceInf for VulkanDevice {
 
     fn supports_timeline_opaque_export(&self) -> bool {
         self.supports_timeline_opaque_export
+    }
+
+    fn supports_syncobj_export(&self) -> bool {
+        self.supports_syncobj_export
     }
 
     fn sync_ctx(&self) -> Option<&Rc<SyncobjCtx>> {

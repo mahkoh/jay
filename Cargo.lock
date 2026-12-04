@@ -864,9 +864,9 @@ dependencies = [
 
 [[package]]
 name = "jay-ash"
-version = "0.19.0+1.4.363"
+version = "0.26.0+1.4.370"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b3b62fb3fe459b13d0eea1797e0e907a517a2c877d9d465843c71df4bec6fbb0"
+checksum = "c97931db22dfb2699f401e94a560c2e7ef1d2ca3567a44643e36de8edcac3f5f"
 dependencies = [
  "libloading",
 ]

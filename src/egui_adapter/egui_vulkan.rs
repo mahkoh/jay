@@ -29,6 +29,7 @@ use crate::vulkan_core::vk_is_drm_dev;
 use arrayvec::ArrayVec;
 use ash::Device;
 use ash::ext::external_memory_dma_buf;
+use ash::ext::external_semaphore_drm_syncobj;
 use ash::ext::image_drm_format_modifier;
 use ash::ext::physical_device_drm;
 use ash::ext::queue_family_foreign;
@@ -129,6 +130,7 @@ use ash::vk::PhysicalDeviceDrmPropertiesEXT;
 use ash::vk::PhysicalDeviceDynamicRenderingFeatures;
 use ash::vk::PhysicalDeviceExternalFenceInfo;
 use ash::vk::PhysicalDeviceExternalImageFormatInfoKHR;
+use ash::vk::PhysicalDeviceExternalSemaphoreDrmSyncobjFeaturesEXT;
 use ash::vk::PhysicalDeviceExternalSemaphoreInfo;
 use ash::vk::PhysicalDeviceFeatures2;
 use ash::vk::PhysicalDeviceImageDrmFormatModifierInfoEXT;
@@ -361,6 +363,7 @@ struct EgvRendererInner {
     sync_ctx: Option<Rc<SyncobjCtx>>,
     eventfd_cache: Rc<EventfdCache>,
     supports_timeline_opaque_export: bool,
+    supports_syncobj_export: bool,
     device: Device,
     queue: Queue,
     queue_family: u32,
@@ -730,6 +733,8 @@ impl EgvRenderer {
         };
         let supports_timeline_opaque_export =
             core_instance.supports_timeline_opaque_export(physical_device, &features);
+        let supports_syncobj_export =
+            core_instance.supports_syncobj_export(physical_device, &features, &device_extensions);
         let format_properties =
             unsafe { instance.get_physical_device_format_properties(physical_device, SRGB_FORMAT) };
         let required_features = FormatFeatureFlags::SAMPLED_IMAGE
@@ -766,20 +771,29 @@ impl EgvRenderer {
             let queue_create_info = DeviceQueueCreateInfo::default()
                 .queue_family_index(queue_family)
                 .queue_priorities(&[1.0]);
-            let extensions = DEVICE_EXTENSIONS.map(|e| e.as_ptr());
+            let mut extensions = DEVICE_EXTENSIONS.map(|e| e.as_ptr()).to_vec();
+            if supports_syncobj_export {
+                extensions.push(external_semaphore_drm_syncobj::NAME.as_ptr());
+            }
             let mut dynamic_rendering_features =
                 PhysicalDeviceDynamicRenderingFeatures::default().dynamic_rendering(true);
             let mut synchronization2_features =
                 PhysicalDeviceSynchronization2Features::default().synchronization2(true);
             let mut timeline_semaphore_features =
                 PhysicalDeviceTimelineSemaphoreFeatures::default()
-                    .timeline_semaphore(supports_timeline_opaque_export);
-            let info = DeviceCreateInfo::default()
+                    .timeline_semaphore(supports_timeline_opaque_export || supports_syncobj_export);
+            let mut syncobj_features =
+                PhysicalDeviceExternalSemaphoreDrmSyncobjFeaturesEXT::default()
+                    .external_semaphore_drm_syncobj(supports_syncobj_export);
+            let mut info = DeviceCreateInfo::default()
                 .queue_create_infos(slice::from_ref(&queue_create_info))
                 .enabled_extension_names(&extensions)
                 .push_next(&mut synchronization2_features)
                 .push_next(&mut dynamic_rendering_features)
                 .push_next(&mut timeline_semaphore_features);
+            if supports_syncobj_export {
+                info = info.push_next(&mut syncobj_features);
+            }
             unsafe {
                 instance
                     .create_device(physical_device, &info, None)
@@ -955,6 +969,7 @@ impl EgvRenderer {
             sync_ctx,
             eventfd_cache: eventfd_cache.clone(),
             supports_timeline_opaque_export,
+            supports_syncobj_export,
             device,
             queue,
             queue_family,
@@ -2246,6 +2261,10 @@ impl VulkanDeviceInf for EgvRendererInner {
 
     fn supports_timeline_opaque_export(&self) -> bool {
         self.supports_timeline_opaque_export
+    }
+
+    fn supports_syncobj_export(&self) -> bool {
+        self.supports_syncobj_export
     }
 
     fn sync_ctx(&self) -> Option<&Rc<SyncobjCtx>> {

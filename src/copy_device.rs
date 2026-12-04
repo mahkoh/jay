@@ -42,6 +42,7 @@ use crate::vulkan_core::vk_is_drm_dev;
 use arrayvec::ArrayVec;
 use ash::Device;
 use ash::ext::external_memory_dma_buf;
+use ash::ext::external_semaphore_drm_syncobj;
 use ash::ext::image_drm_format_modifier;
 use ash::ext::physical_device_drm;
 use ash::ext::queue_family_foreign;
@@ -126,6 +127,7 @@ use ash::vk::PhysicalDeviceDrmPropertiesEXT;
 use ash::vk::PhysicalDeviceExternalBufferInfo;
 use ash::vk::PhysicalDeviceExternalFenceInfo;
 use ash::vk::PhysicalDeviceExternalImageFormatInfoKHR;
+use ash::vk::PhysicalDeviceExternalSemaphoreDrmSyncobjFeaturesEXT;
 use ash::vk::PhysicalDeviceExternalSemaphoreInfo;
 use ash::vk::PhysicalDeviceFeatures2;
 use ash::vk::PhysicalDeviceImageDrmFormatModifierInfoEXT;
@@ -284,6 +286,7 @@ pub struct PhysicalCopyDevice {
     queues: KeyedCopy<QueueIndex>,
     supports_dmabuf_export: bool,
     supports_timeline_opaque_export: bool,
+    supports_syncobj_export: bool,
     memory_types: Vec<MemoryType>,
     rects: RefCell<Vec<(i32, i32, u32, u32)>>,
     buffer_copy_2: RefCell<Vec<BufferCopy2<'static>>>,
@@ -811,6 +814,8 @@ impl PhysicalCopyDevice {
         let features = core_instance.get_features(physical_device);
         let supports_timeline_opaque_export =
             core_instance.supports_timeline_opaque_export(physical_device, &features);
+        let supports_syncobj_export =
+            core_instance.supports_syncobj_export(physical_device, &features, &device_extensions);
         let dev = Rc::new(PhysicalCopyDevice {
             id,
             ring: ring.clone(),
@@ -824,6 +829,7 @@ impl PhysicalCopyDevice {
             queues: queue_indices,
             supports_dmabuf_export,
             supports_timeline_opaque_export,
+            supports_syncobj_export,
             memory_types: memory_info.memory_types_as_slice().to_vec(),
             rects: Default::default(),
             buffer_copy_2: Default::default(),
@@ -866,16 +872,27 @@ impl PhysicalCopyDevice {
                         .queue_priorities(&priorities[..q.num])
                 })
                 .collect();
-            let extensions = DEVICE_EXTENSIONS.map(|e| e.as_ptr());
+            let mut extensions = DEVICE_EXTENSIONS.map(|e| e.as_ptr()).to_vec();
+            if self.supports_syncobj_export {
+                extensions.push(external_semaphore_drm_syncobj::NAME.as_ptr());
+            }
             let mut semaphore_features = PhysicalDeviceTimelineSemaphoreFeatures::default()
-                .timeline_semaphore(self.supports_timeline_opaque_export);
+                .timeline_semaphore(
+                    self.supports_timeline_opaque_export || self.supports_syncobj_export,
+                );
+            let mut syncobj_features =
+                PhysicalDeviceExternalSemaphoreDrmSyncobjFeaturesEXT::default()
+                    .external_semaphore_drm_syncobj(self.supports_syncobj_export);
             let mut synchronization2_features =
                 PhysicalDeviceSynchronization2Features::default().synchronization2(true);
-            let info = DeviceCreateInfo::default()
+            let mut info = DeviceCreateInfo::default()
                 .queue_create_infos(&queue_create_info)
                 .enabled_extension_names(&extensions)
                 .push_next(&mut semaphore_features)
                 .push_next(&mut synchronization2_features);
+            if self.supports_syncobj_export {
+                info = info.push_next(&mut syncobj_features);
+            }
             unsafe {
                 instance
                     .create_device(self.physical_device, &info, None)
@@ -2584,6 +2601,10 @@ impl VulkanDeviceInf for CopyDeviceInner {
 
     fn supports_timeline_opaque_export(&self) -> bool {
         self.phy.supports_timeline_opaque_export
+    }
+
+    fn supports_syncobj_export(&self) -> bool {
+        self.phy.supports_syncobj_export
     }
 
     fn sync_ctx(&self) -> Option<&Rc<SyncobjCtx>> {

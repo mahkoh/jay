@@ -11,6 +11,7 @@ use ash::Entry;
 use ash::Instance;
 use ash::LoadingError;
 use ash::ext::debug_utils;
+use ash::ext::external_semaphore_drm_syncobj;
 use ash::ext::validation_features;
 use ash::vk;
 use ash::vk::API_VERSION_1_3;
@@ -238,12 +239,43 @@ impl VulkanCoreInstance {
         false
     }
 
+    pub fn supports_syncobj_export(
+        &self,
+        phy_dev: PhysicalDevice,
+        features: &VulkanDeviceFeatures,
+        extensions: &Extensions,
+    ) -> bool {
+        if features.semaphore_features.timeline_semaphore != vk::TRUE {
+            return false;
+        }
+        if extensions.not_contains_key(external_semaphore_drm_syncobj::NAME) {
+            return false;
+        }
+        self.supports_semaphore_drm_syncobj_export(phy_dev)
+    }
+
     fn supports_semaphore_opaque_export(&self, phy_dev: PhysicalDevice) -> bool {
         let mut props = ExternalSemaphoreProperties::default();
         let mut type_info =
             SemaphoreTypeCreateInfo::default().semaphore_type(SemaphoreType::TIMELINE);
         let info = PhysicalDeviceExternalSemaphoreInfo::default()
             .handle_type(ExternalSemaphoreHandleTypeFlags::OPAQUE_FD)
+            .push_next(&mut type_info);
+        unsafe {
+            self.instance
+                .get_physical_device_external_semaphore_properties(phy_dev, &info, &mut props);
+        }
+        props
+            .external_semaphore_features
+            .contains(ExternalSemaphoreFeatureFlags::EXPORTABLE)
+    }
+
+    fn supports_semaphore_drm_syncobj_export(&self, phy_dev: PhysicalDevice) -> bool {
+        let mut props = ExternalSemaphoreProperties::default();
+        let mut type_info =
+            SemaphoreTypeCreateInfo::default().semaphore_type(SemaphoreType::TIMELINE);
+        let info = PhysicalDeviceExternalSemaphoreInfo::default()
+            .handle_type(ExternalSemaphoreHandleTypeFlags::DRM_SYNCOBJ_EXT)
             .push_next(&mut type_info);
         unsafe {
             self.instance
