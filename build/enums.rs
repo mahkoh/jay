@@ -160,6 +160,11 @@ pub fn main() -> anyhow::Result<()> {
         libinput::LIBINPUT_CONFIG_DWT_STATE,
         "libinput_config_dwt_state",
     )?;
+    write_ty(
+        &mut f,
+        libinput::LIBINPUT_PLUGIN_SYSTEM_FLAGS,
+        "libinput_plugin_system_flags",
+    )?;
 
     let mut f = open("pango_tys.rs")?;
     write_ty(&mut f, pango::CAIRO_FORMATS, "cairo_format_t")?;
