@@ -28,6 +28,7 @@ use crate::config::InputMatch;
 pub use crate::config::MatchExactly;
 use crate::config::Output;
 use crate::config::OutputMatch;
+use crate::config::Shortcut;
 use crate::config::SimpleCommand;
 use crate::config::Status;
 use crate::config::Theme;
@@ -47,8 +48,10 @@ use ahash::AHashMap;
 use ahash::AHashSet;
 pub use config::input_event_codes::input_event_code_from_name;
 use error_reporter::Report;
+use indexmap::IndexMap;
 use jay_config::ContainerTarget;
 use jay_config::Workspace;
+use jay_config::clear_global_shortcut_hints;
 use jay_config::client::Client;
 use jay_config::config;
 use jay_config::config_dir;
@@ -69,6 +72,15 @@ use jay_config::input::set_libei_socket_enabled;
 use jay_config::io::Async;
 use jay_config::is_reload;
 use jay_config::keyboard::Keymap;
+use jay_config::keyboard::ModifiedKeySym;
+use jay_config::keyboard::mods::ALT;
+use jay_config::keyboard::mods::CAPS;
+use jay_config::keyboard::mods::CTRL;
+use jay_config::keyboard::mods::LOGO;
+use jay_config::keyboard::mods::MOD3;
+use jay_config::keyboard::mods::MOD5;
+use jay_config::keyboard::mods::NUM;
+use jay_config::keyboard::mods::SHIFT;
 use jay_config::logging::clean_logs_older_than;
 use jay_config::logging::set_log_level;
 use jay_config::on_devices_enumerated;
@@ -84,6 +96,7 @@ use jay_config::set_default_workspace_capture;
 use jay_config::set_explicit_sync_enabled;
 use jay_config::set_flatten_container;
 use jay_config::set_float_above_fullscreen;
+use jay_config::set_global_shortcut_hint;
 use jay_config::set_idle;
 use jay_config::set_idle_fade_period;
 use jay_config::set_idle_grace_period;
@@ -122,6 +135,7 @@ use jay_config::toggle_show_bar;
 use jay_config::toggle_show_titles;
 use jay_config::toggle_split_reuses_container;
 use jay_config::toggle_visualize_compositing;
+use jay_config::trigger_global_shortcut;
 use jay_config::video::ColorSpace;
 use jay_config::video::Connector;
 use jay_config::video::DrmDevice;
@@ -687,6 +701,29 @@ impl Action {
                     c.container_theme().reset();
                 }
             }),
+            Action::GlobalShortcut {
+                app_id,
+                shortcut_id,
+            } => {
+                let persistent = state.persistent.clone();
+                let target = Rc::new((app_id, shortcut_id));
+                b.new(move || {
+                    let (app_id, shortcut_id) = &*target;
+                    trigger_global_shortcut(app_id, shortcut_id, true);
+                    if persistent.executing_key_press.get() {
+                        // Keep the shortcut pressed for as long as the key is held.
+                        let target = target.clone();
+                        persistent.seat.latch(move || {
+                            let (app_id, shortcut_id) = &*target;
+                            trigger_global_shortcut(app_id, shortcut_id, false);
+                        });
+                    } else {
+                        // Not invoked by a key press (e.g. by a release bind, a switch
+                        // event, or a timer). There is no key release to wait for.
+                        trigger_global_shortcut(app_id, shortcut_id, false);
+                    }
+                })
+            }
         }
     }
 }
@@ -1442,6 +1479,9 @@ struct PersistentState {
     workspaces_with_initial_outputs: RefCell<AHashSet<Workspace>>,
     triggers: RefCell<Vec<Rc<TomlTrigger>>>,
     counters: RefCell<Vec<Rc<Counter>>>,
+    /// Whether a key-press shortcut is currently being executed. While this is set,
+    /// `Seat::latch` can be used to run an action when the key is released.
+    executing_key_press: Cell<bool>,
 }
 
 async fn watch_config(persistent: Rc<PersistentState>) {
@@ -1783,6 +1823,7 @@ fn load_config(initial_load: bool, auto_reload: bool, persistent: &Rc<Persistent
         Some(a) => on_idle(a.into_fn(&state)),
     }
     state.init_modes(&config.shortcuts, &config.input_modes);
+    apply_global_shortcuts(&config.shortcuts);
     if let Some(keymap) = config.keymap {
         state.set_keymap(&keymap);
     }
@@ -2101,6 +2142,124 @@ fn create_command(exec: &Exec) -> Command {
 
 pub const DEFAULT: &[u8] = include_bytes!("default-config.toml");
 
+fn collect_global_shortcuts<'a>(action: &'a Action, out: &mut Vec<(&'a str, &'a str)>) {
+    match action {
+        Action::GlobalShortcut {
+            app_id,
+            shortcut_id,
+        } => out.push((app_id.as_str(), shortcut_id.as_str())),
+        Action::Multi { actions } => {
+            for action in actions {
+                collect_global_shortcuts(action, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn apply_global_shortcuts(shortcuts: &[Shortcut]) {
+    clear_global_shortcut_hints();
+    let mut active: IndexMap<ModifiedKeySym, Vec<(&str, &str)>> = IndexMap::new();
+    for sc in shortcuts {
+        let mut found = Vec::new();
+        collect_global_shortcuts(&sc.action, &mut found);
+        if found.is_empty() {
+            active.shift_remove(&sc.keysym);
+        } else {
+            active.insert(sc.keysym, found);
+        }
+    }
+    for (keysym, targets) in active {
+        let desc = format_trigger_description(keysym);
+        for (app_id, shortcut_id) in targets {
+            set_global_shortcut_hint(app_id, shortcut_id, &desc);
+        }
+    }
+}
+
+#[cfg(test)]
+mod global_shortcut_tests {
+    use super::collect_global_shortcuts;
+    use crate::config::Action;
+    use crate::config::parse_config;
+
+    #[test]
+    fn collect_global_shortcuts_handles_single_and_multi() {
+        let cfg = parse_config(
+            concat!(
+                "[shortcuts]\n",
+                "KP_Divide = [\n",
+                "  \"global-shortcut:com.discordapp.Discord:discord-toggle-mute\",\n",
+                "  \"global-shortcut:com.obsproject.Studio:libobs.mute.Mic/Aux\",\n",
+                "]\n",
+                "KP_Add = \"global-shortcut:com.obsproject.Studio:_toggle_streaming\"\n",
+            )
+            .as_bytes(),
+            &Default::default(),
+            &mut Default::default(),
+            |_| (),
+        )
+        .unwrap();
+
+        let mut divide = Vec::new();
+        collect_global_shortcuts(&cfg.shortcuts[0].action, &mut divide);
+        assert_eq!(
+            divide,
+            vec![
+                ("com.discordapp.Discord", "discord-toggle-mute"),
+                ("com.obsproject.Studio", "libobs.mute.Mic/Aux"),
+            ]
+        );
+
+        let mut add = Vec::new();
+        collect_global_shortcuts(&cfg.shortcuts[1].action, &mut add);
+        assert_eq!(add, vec![("com.obsproject.Studio", "_toggle_streaming")]);
+
+        let mixed = Action::Multi {
+            actions: vec![
+                Action::GlobalShortcut {
+                    app_id: "app".into(),
+                    shortcut_id: "id".into(),
+                },
+                Action::SimpleCommand {
+                    cmd: crate::config::SimpleCommand::Quit,
+                },
+            ],
+        };
+        let mut out = Vec::new();
+        collect_global_shortcuts(&mixed, &mut out);
+        assert_eq!(out, vec![("app", "id")]);
+    }
+}
+
+fn format_trigger_description(keysym: ModifiedKeySym) -> String {
+    let mut parts = Vec::new();
+    let mods = keysym.mods.0;
+    for (flag, name) in [
+        (LOGO.0, "Super"),
+        (CTRL.0, "Ctrl"),
+        (ALT.0, "Alt"),
+        (SHIFT.0, "Shift"),
+        (CAPS.0, "Caps"),
+        (NUM.0, "Num"),
+        (MOD3.0, "Mod3"),
+        (MOD5.0, "Mod5"),
+    ] {
+        if mods & flag != 0 {
+            parts.push(name);
+        }
+    }
+    let sym = kbvm::Keysym(keysym.sym.0)
+        .name()
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("{:#x}", keysym.sym.0));
+    if parts.is_empty() {
+        sym
+    } else {
+        format!("{}+{sym}", parts.join("+"))
+    }
+}
+
 pub fn configure() {
     let persistent = Rc::new(PersistentState {
         seen_outputs: Default::default(),
@@ -2116,6 +2275,7 @@ pub fn configure() {
         workspaces_with_initial_outputs: Default::default(),
         triggers: Default::default(),
         counters: Default::default(),
+        executing_key_press: Default::default(),
     });
     {
         let p = persistent.clone();

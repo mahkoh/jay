@@ -75,6 +75,19 @@ This is the same as using the `named` action with the `$` removed.
 
 The string should match the following regular expression: `^\$.*$`
 
+#### A string
+
+Shorthand for a `global-shortcut` action targeting `<app-id>` and `<shortcut-id>`.
+
+- Example:
+
+  ```toml
+  [shortcuts]
+  logo-m = "global-shortcut:obs:mute"
+  ```
+
+The string should match the following regular expression: `^global-shortcut:[^:]*:.+$`
+
 #### An array
 
 A list of actions to execute in sequence.
@@ -1464,6 +1477,52 @@ This table is a tagged union. The variant is determined by the `type` field. It 
     The default is `parent`.
 
     The value of this field should be a [ContainerTarget](#types-ContainerTarget).
+
+- `global-shortcut`:
+
+  Triggers a global shortcut registered by an application via
+  `hyprland-global-shortcuts-v1` or the `GlobalShortcuts` xdg-desktop-portal
+  interface.
+  
+  The compositor never activates global shortcuts on its own. They are only
+  activated by this action.
+  
+  When this action is executed by a key-press shortcut, the application
+  receives a `pressed` event immediately and a `released` event when the key is
+  released. This allows push-to-talk style shortcuts. In all other contexts, the
+  application receives a `pressed` event immediately followed by a `released`
+  event.
+  
+  Global shortcuts referenced from `[shortcuts]` are shown in the output of
+  `jay global-shortcuts`.
+  
+  - Example 1:
+  
+    ```toml
+    [shortcuts]
+    logo-m = { type = "global-shortcut", app-id = "obs", shortcut-id = "mute" }
+    ```
+  
+  - Example 2:
+  
+    ```toml
+    [shortcuts]
+    logo-m = "global-shortcut:obs:mute"
+    ```
+
+  The table has the following fields:
+
+  - `app-id` (required):
+
+    The application ID that registered the global shortcut.
+
+    The value of this field should be a string.
+
+  - `shortcut-id` (required):
+
+    The shortcut ID chosen by the application.
+
+    The value of this field should be a string.
 
 
 <a name="types-BarPosition"></a>

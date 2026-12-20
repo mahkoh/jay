@@ -323,6 +323,10 @@ impl ConfigProxyHandler {
 
         self.window_matcher_leafs.clear();
         self.window_matchers.clear();
+
+        self.state
+            .global_shortcuts
+            .config_unloaded(self.state.now_usec());
     }
 
     pub fn send(&self, msg: &ServerMessage) {
@@ -2384,6 +2388,27 @@ impl ConfigProxyHandler {
         let seat = self.get_seat(seat)?;
         seat.remove_shortcut(mods, sym);
         Ok(())
+    }
+
+    fn handle_trigger_global_shortcut(&self, app_id: &str, shortcut_id: &str, pressed: bool) {
+        self.state
+            .global_shortcuts
+            .trigger(app_id, shortcut_id, pressed, self.state.now_usec());
+    }
+
+    fn handle_set_global_shortcut_hint(
+        &self,
+        app_id: &str,
+        shortcut_id: &str,
+        trigger_description: &str,
+    ) {
+        self.state
+            .global_shortcuts
+            .set_hint(app_id, shortcut_id, trigger_description);
+    }
+
+    fn handle_clear_global_shortcut_hints(&self) {
+        self.state.global_shortcuts.clear_hints();
     }
 
     fn handle_set_shortcut_repeat(
@@ -4677,6 +4702,17 @@ impl ConfigProxyHandler {
             ClientMessage::GetWindowThemeContainerBorders { window, kind } => self
                 .handle_get_window_theme_container_borders(window, kind)
                 .wrn("get_window_theme_container_borders")?,
+            ClientMessage::TriggerGlobalShortcut {
+                app_id,
+                shortcut_id,
+                pressed,
+            } => self.handle_trigger_global_shortcut(app_id, shortcut_id, pressed),
+            ClientMessage::SetGlobalShortcutHint {
+                app_id,
+                shortcut_id,
+                trigger_description,
+            } => self.handle_set_global_shortcut_hint(app_id, shortcut_id, trigger_description),
+            ClientMessage::ClearGlobalShortcutHints => self.handle_clear_global_shortcut_hints(),
         }
         Ok(())
     }
