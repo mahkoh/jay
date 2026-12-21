@@ -1742,7 +1742,7 @@ impl ContainerNode {
             neighbor = parent.clone();
             parent_opt = parent.parent_container();
         }
-        let Some(parent) = parent_opt else {
+        let Some(parent) = parent_opt.or_else(|| neighbor.wrap_root(split)) else {
             move_to_neighboring_output(child);
             return;
         };
@@ -1754,6 +1754,22 @@ impl ContainerNode {
             false => parent.add_child_after(&*neighbor, child.clone()),
         }
         self.cnode_remove_child2(&*placeholder, true);
+    }
+
+    /// Wraps this workspace root in a new root split along `split`, unless it is a split
+    /// container that already runs along it.
+    fn wrap_root(self: &Rc<Self>, split: ContainerSplit) -> Option<Rc<ContainerNode>> {
+        let ns = &self.node_state[LiveTL];
+        if ns.mono_child.is_none() && ns.split.get() == split {
+            return None;
+        }
+        if self.toplevel_data.is_fullscreen[LiveTL].get() {
+            return None;
+        }
+        let ws = self.toplevel_data.parent.get()?.node_into_workspace()?;
+        let root = ContainerNode::new(&self.state, &ws, self.clone(), split);
+        ws.cnode_replace_child(&**self, root.clone());
+        Some(root)
     }
 
     fn insert_child(self: &Rc<Self>, node: Rc<dyn ToplevelNode>, direction: Direction) {
