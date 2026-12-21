@@ -1772,6 +1772,18 @@ impl ContainerNode {
         Some(root)
     }
 
+    /// Whether this is a split workspace root whose only purpose is to hold `child`, a
+    /// container. Moves re-root the workspace when needed, so such a root is redundant.
+    fn only_wraps(&self, child: &dyn ToplevelNode) -> bool {
+        child.node_is_container()
+            && self.node_state[LiveTL].mono_child.is_none()
+            && self
+                .toplevel_data
+                .parent
+                .get()
+                .is_some_and(|p| p.node_is_workspace())
+    }
+
     fn insert_child(self: &Rc<Self>, node: Rc<dyn ToplevelNode>, direction: Direction) {
         let (split, right) = direction_to_split(direction);
         if !self.moves_along(split) || right {
@@ -3024,8 +3036,9 @@ impl ContainingNode for ContainerNode {
         let node = self.schedule_unlink_child(node);
         let num_children = self.adj_ns_num_children(|value| value - 1);
         if num_children == 1
-            && self.state.flatten_container.get() == FlattenContainer::OnRemove
             && let Some(remaining) = self.children.first_valid(LiveTL)
+            && (self.state.flatten_container.get() == FlattenContainer::OnRemove
+                || self.only_wraps(&*remaining.node))
             && self.try_replace_with_sole_child(remaining.node.clone())
                 == ReplaceWithSoleChild::Flattened
         {

@@ -416,10 +416,12 @@ async fn test(run: Rc<TestRun>) -> TestResult {
         direction: Direction::Left,
     })?;
     client.sync().await;
-    tassert_eq!(children(container)?, vec![inner]);
+    // The root is left with only `inner`, which replaces it.
+    tassert!(!exists(container)?);
+    tassert_eq!(cfg.get_window_parent(inner)?, Window(0));
     tassert_eq!(cfg.get_window_parent(inner1)?, inner);
     cfg.send(ClientMessage::WindowMove {
-        window: container,
+        window: inner,
         direction: Direction::Right,
     })?;
     cfg.send(ClientMessage::WindowMove {
