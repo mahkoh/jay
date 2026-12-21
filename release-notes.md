@@ -19,6 +19,18 @@ right into a tabbed container now becomes its first tab, and a window moved left
 or right out of a container nested in a tabbed container now stops at the tabbed
 container, even if the tabbed container has a vertical split.
 
+## Moves Across the Workspace
+
+Moving a window in a direction that no container around it runs along now
+wraps the workspace in a new container that does, like i3, and places the
+window at that edge of the workspace. Previously, the window moved to the
+neighboring output or stayed in place. For example, moving the last window of
+a stacked container down now moves it below the stack.
+
+A workspace whose top container is left holding only another container now uses
+that container as its top container, so moving the window back into the stack
+removes the container that was added around it.
+
 ## Disable While Typing
 
 Touchpads that support the disable-while-typing feature are disabled for a
