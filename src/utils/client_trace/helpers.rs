@@ -45,7 +45,7 @@ pub fn write_tail<const N: usize>(
         let val = val[i];
         let len = val.len();
         unsafe {
-            #[allow(deprecated)]
+            #[allow(deprecated, unstable_imports)]
             std::intrinsics::copy_nonoverlapping(
                 val.as_ptr(),
                 data.as_mut_ptr().add(offset).cast(),
@@ -61,7 +61,7 @@ pub fn write_tail<const N: usize>(
 pub unsafe fn read_unaligned<T>(p: *const T) -> T {
     unsafe {
         let mut t = MaybeUninit::<T>::uninit();
-        #[allow(deprecated)]
+        #[allow(deprecated, unstable_imports)]
         std::intrinsics::copy_nonoverlapping::<u8>(p.cast(), t.as_mut_ptr().cast(), size_of::<T>());
         t.assume_init()
     }
