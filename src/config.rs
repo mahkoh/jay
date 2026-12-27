@@ -180,6 +180,13 @@ impl ConfigProxy {
         self.send(&ServerMessage::Locked { locked });
     }
 
+    pub fn shortcuts_inhibited(&self, seat: SeatId, inhibited: bool) {
+        self.send(&ServerMessage::ShortcutsInhibited {
+            seat: Seat(seat.raw() as _),
+            inhibited,
+        });
+    }
+
     pub fn switch_event(&self, seat: SeatId, input_device: InputDeviceId, event: SwitchEvent) {
         self.send(&ServerMessage::SwitchEvent {
             seat: Seat(seat.raw() as _),

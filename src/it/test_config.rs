@@ -189,6 +189,7 @@ unsafe extern "C" fn handle_msg(data: *const u8, msg: *const u8, size: usize) {
             tc.window_matches.remove(&WindowMatch { matcher, window });
         }
         ServerMessage::Locked { .. } => {}
+        ServerMessage::ShortcutsInhibited { .. } => {}
     }
 }
 
