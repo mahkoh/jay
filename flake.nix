@@ -120,6 +120,7 @@
               install -D etc/jay.portal $out/share/xdg-desktop-portal/portals/jay.portal
               install -D etc/jay-portals.conf $out/share/xdg-desktop-portal/jay-portals.conf
               install -D etc/jay.desktop $out/share/wayland-sessions/jay.desktop
+              install -D etc/jay-control-center.desktop $out/share/applications/jay-control-center.desktop
             ''
             + lib.optionalString (stdenv.buildPlatform.canExecute stdenv.hostPlatform) ''
               installShellCompletion --cmd jay \
@@ -157,7 +158,6 @@
             mkEnableOption
             mkIf
             mkOption
-            optional
             types
             ;
 
@@ -213,7 +213,7 @@
           };
 
           config = mkIf cfg.enable {
-            environment.systemPackages = (optional (!cfg.realtime-scheduling) cfg.package) ++ cfg.extraPackages;
+            environment.systemPackages = [ cfg.package ] ++ cfg.extraPackages;
 
             programs = {
               dconf.enable = mkDefault true;

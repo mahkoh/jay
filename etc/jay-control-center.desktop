@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Jay Control Center
+Comment=Jay's built-in graphical interface for inspecting and modifying compositor settings
+Exec=jay control-center
+Icon=preferences-system
+Terminal=false
+Type=Application
+Categories=Settings;
+Keywords=Preferences;Settings;
+OnlyShowIn=jay;
