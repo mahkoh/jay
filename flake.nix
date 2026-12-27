@@ -158,7 +158,6 @@
             mkEnableOption
             mkIf
             mkOption
-            optional
             types
             ;
 
@@ -214,7 +213,7 @@
           };
 
           config = mkIf cfg.enable {
-            environment.systemPackages = (optional (!cfg.realtime-scheduling) cfg.package) ++ cfg.extraPackages;
+            environment.systemPackages = [ cfg.package ] ++ cfg.extraPackages;
 
             programs = {
               dconf.enable = mkDefault true;
