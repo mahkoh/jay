@@ -418,6 +418,63 @@ impl Display for PciId {
     }
 }
 
+/// Triggers a global shortcut registered by an application.
+///
+/// Applications register global shortcuts via the `hyprland-global-shortcuts-v1`
+/// protocol or the `org.freedesktop.portal.GlobalShortcuts` portal. Each shortcut is
+/// identified by the application ID and the shortcut ID chosen by the application.
+///
+/// The compositor never activates global shortcuts on its own. Instead, the
+/// configuration decides when and why a shortcut is activated, for example, from a
+/// key binding, a timer, or a switch event.
+///
+/// If `pressed` is `true`, the application receives a `pressed` event, otherwise it
+/// receives a `released` event. Pressing a shortcut that is already pressed or
+/// releasing a shortcut that is not pressed has no effect. To activate a shortcut
+/// once, call this function with `pressed = true` followed by `pressed = false`.
+///
+/// If no application has registered the shortcut, this function has no effect.
+///
+/// All shortcuts pressed via this function are released when the configuration is
+/// unloaded.
+///
+/// # Example
+///
+/// ```rust,ignore
+/// use jay_config::input::get_default_seat;
+/// use jay_config::keyboard::syms::SYM_KP_Divide;
+/// use jay_config::trigger_global_shortcut;
+///
+/// let seat = get_default_seat();
+/// seat.bind(SYM_KP_Divide, move || {
+///     trigger_global_shortcut("com.discordapp.Discord", "discord-toggle-mute", true);
+///     seat.latch(|| {
+///         trigger_global_shortcut("com.discordapp.Discord", "discord-toggle-mute", false);
+///     });
+/// });
+/// ```
+pub fn trigger_global_shortcut(app_id: &str, shortcut_id: &str, pressed: bool) {
+    get!().trigger_global_shortcut(app_id, shortcut_id, pressed)
+}
+
+/// Sets a human-readable description of how the configuration triggers a global
+/// shortcut, for example, `Super+M`.
+///
+/// This hint is purely informational. It does not bind any keys or otherwise cause the
+/// shortcut to be triggered. It is displayed by tools such as `jay global-shortcuts`.
+///
+/// Setting an empty description removes the hint.
+///
+/// All hints are removed when the configuration is unloaded.
+pub fn set_global_shortcut_hint(app_id: &str, shortcut_id: &str, trigger_description: &str) {
+    get!().set_global_shortcut_hint(app_id, shortcut_id, trigger_description)
+}
+
+/// Removes all hints set via [`set_global_shortcut_hint`].
+pub fn clear_global_shortcut_hints() {
+    get!().clear_global_shortcut_hints()
+}
+
 /// Sets the callback to be called when the display goes idle.
 pub fn on_idle<F: FnMut() + 'static>(f: F) {
     get!().on_idle(f)
