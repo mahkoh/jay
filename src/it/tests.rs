@@ -356,6 +356,9 @@ mod t2026_12_01_xdg_decoration;
 mod t2026_12_01_xdg_dialog;
 mod t2026_12_01_xdg_output;
 mod t2026_12_01_xwayland_shell;
+mod t2026_12_21_container_move_reroot;
+mod t2026_12_21_container_unwrap_root;
+mod t2026_12_21_mono_move_reroot;
 
 pub trait TestCase: Sync {
     fn name(&self) -> &'static str;
