@@ -179,6 +179,7 @@ impl Debug for MetalBackend {
 
 impl MetalBackend {
     async fn run(self: Rc<Self>) -> Result<(), MetalError> {
+        self.libinput.load_plugins(&self.state.libinput_state);
         let _monitor = udev_monitor(
             &self.state.eng,
             &self.state.ring,

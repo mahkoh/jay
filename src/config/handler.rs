@@ -40,6 +40,7 @@ use crate::io_uring::TaskResultExt;
 use crate::io_uring::TimeoutCallback;
 use crate::kbvm::KbvmError;
 use crate::kbvm::KbvmMap;
+use crate::libinput::LibInputPluginPath;
 use crate::output_schedule::map_cursor_hz;
 use crate::scale::Scale;
 use crate::state::ConnectorData;
@@ -3743,6 +3744,37 @@ impl ConfigProxyHandler {
         Ok(())
     }
 
+    fn handle_libinput_plugin_append_default_paths(&self) -> Result<(), CphError> {
+        let s = &self.state.libinput_state;
+        if s.has_loaded_plugins.get() {
+            return Err(CphError::LibinputPluginTooLate);
+        }
+        s.plugin_paths
+            .borrow_mut()
+            .push(LibInputPluginPath::DefaultPaths);
+        Ok(())
+    }
+
+    fn handle_libinput_plugin_append_path(&self, path: &str) -> Result<(), CphError> {
+        let s = &self.state.libinput_state;
+        if s.has_loaded_plugins.get() {
+            return Err(CphError::LibinputPluginTooLate);
+        }
+        s.plugin_paths
+            .borrow_mut()
+            .push(LibInputPluginPath::Path(String::from(path).into()));
+        Ok(())
+    }
+
+    fn handle_libinput_enable_plugins(&self) -> Result<(), CphError> {
+        let s = &self.state.libinput_state;
+        if s.has_loaded_plugins.get() {
+            return Err(CphError::LibinputPluginTooLate);
+        }
+        s.should_load_plugins.set(true);
+        Ok(())
+    }
+
     fn handle_set_workspace_initial_connector(
         &self,
         workspace: Workspace,
@@ -4677,6 +4709,15 @@ impl ConfigProxyHandler {
             ClientMessage::GetWindowThemeContainerBorders { window, kind } => self
                 .handle_get_window_theme_container_borders(window, kind)
                 .wrn("get_window_theme_container_borders")?,
+            ClientMessage::LibinputAppendDefaultPaths => self
+                .handle_libinput_plugin_append_default_paths()
+                .wrn("libinput_plugin_append_default_paths")?,
+            ClientMessage::LibinputAppendPath { path } => self
+                .handle_libinput_plugin_append_path(path)
+                .wrn("libinput_plugin_append_path")?,
+            ClientMessage::LibinputEnablePlugins => self
+                .handle_libinput_enable_plugins()
+                .wrn("libinput_enable_plugins")?,
         }
         Ok(())
     }
@@ -4890,6 +4931,8 @@ enum CphError {
     UnsupportedWindowThemeColor(u32),
     #[error("Sized element {0} is not supported in window themes")]
     UnsupportedWindowThemeSized(u32),
+    #[error("Cannot modify libinput plugin settings after initialization")]
+    LibinputPluginTooLate,
 }
 
 trait WithRequestName {

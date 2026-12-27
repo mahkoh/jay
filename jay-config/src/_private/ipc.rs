@@ -1183,6 +1183,11 @@ pub enum ClientMessage<'a> {
         device: InputDevice,
         enabled: bool,
     },
+    LibinputAppendPath {
+        path: &'a str,
+    },
+    LibinputAppendDefaultPaths,
+    LibinputEnablePlugins,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
