@@ -120,6 +120,7 @@
               install -D etc/jay.portal $out/share/xdg-desktop-portal/portals/jay.portal
               install -D etc/jay-portals.conf $out/share/xdg-desktop-portal/jay-portals.conf
               install -D etc/jay.desktop $out/share/wayland-sessions/jay.desktop
+              install -D etc/jay-control-center.desktop $out/share/applications/jay-control-center.desktop
             ''
             + lib.optionalString (stdenv.buildPlatform.canExecute stdenv.hostPlatform) ''
               installShellCompletion --cmd jay \
