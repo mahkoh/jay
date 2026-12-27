@@ -19,6 +19,7 @@ use crate::tree::TreeTimeline::LiveTL;
 use crate::tree::WsMoveConfig;
 use crate::tree::move_ws_to_output;
 use crate::utils::asyncevent::AsyncEvent;
+use crate::utils::errorfmt::ErrorFmt;
 use crate::utils::hash_map_ext::HashMapExt;
 use crate::utils::rc_eq::RcEq;
 use std::cell::Cell;
@@ -151,6 +152,18 @@ impl ConnectorHandler {
         );
         self.data.connected.set(true);
         self.data.set_state(&self.state, info.state.clone());
+        // The backend restores the state that the monitor had when it was last
+        // connected. If the idle status changed while it was disconnected, that state
+        // is stale and the monitor would stay dark after waking up, or light up while
+        // idle.
+        let active = !self.state.idle.is_idle.get();
+        if let Err(e) = self.data.modify_state(&self.state, |s| s.active = active) {
+            log::error!(
+                "Could not update the active state of connector {}: {}",
+                self.data.name,
+                ErrorFmt(e),
+            );
+        }
         *self.data.description.borrow_mut() = create_description(&info);
         let name = self.state.globals.name();
         if info.non_desktop_effective {

@@ -38,7 +38,6 @@ pub async fn idle(state: Rc<State>) {
         last_input: Cell::new(state.now_nsec()),
         state,
         timeout: Default::default(),
-        idle: Default::default(),
         dead: Default::default(),
         is_inhibited: Default::default(),
     });
@@ -51,7 +50,6 @@ pub async fn idle(state: Rc<State>) {
 struct Idle {
     state: Rc<State>,
     timeout: Cell<Option<PendingTimeout>>,
-    idle: Cell<bool>,
     dead: Cell<bool>,
     is_inhibited: Cell<bool>,
     last_input: Cell<u64>,
@@ -67,6 +65,8 @@ pub struct IdleState {
     pub inhibitors: CopyHashMap<IdleInhibitorId, Rc<ZwpIdleInhibitorV1>>,
     inhibitors_changed: Cell<bool>,
     pub backend_idle: Cell<bool>,
+    /// Whether the idle timeout has fired, meaning that connectors should be inactive.
+    pub is_idle: Cell<bool>,
     inhibited_idle_notifications:
         CopyHashMap<(ClientId, ExtIdleNotificationV1Id), Rc<ExtIdleNotificationV1>>,
     pub grace_period_start: Cell<Option<u64>>,
@@ -93,6 +93,7 @@ impl Default for IdleState {
             inhibitors_changed: Default::default(),
             inhibited_idle_notifications: Default::default(),
             backend_idle: Cell::new(true),
+            is_idle: Default::default(),
             grace_period_start: Default::default(),
             outputs: Default::default(),
         }
@@ -226,7 +227,7 @@ impl Idle {
                     config.idle();
                 }
                 self.set_idle(true);
-                self.idle.set(true);
+                self.state.idle.is_idle.set(true);
             }
         } else if now >= timeout {
             if timeout_delta != 0 && !self.is_inhibited.get() {
@@ -272,9 +273,9 @@ impl Idle {
                 self.program_timer();
             }
             self.set_in_grace_period(false);
-            if self.idle.get() {
+            if self.state.idle.is_idle.get() {
                 self.set_idle(false);
-                self.idle.set(false);
+                self.state.idle.is_idle.set(false);
                 self.program_timer();
             }
         }

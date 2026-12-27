@@ -551,12 +551,10 @@ impl TestConfig {
         })
     }
 
-    #[expect(unused)]
     pub fn set_idle(&self, timeout: Duration) -> TestResult {
         self.send(ClientMessage::SetIdle { timeout })
     }
 
-    #[expect(unused)]
     pub fn set_idle_grace_period(&self, period: Duration) -> TestResult {
         self.send(ClientMessage::SetIdleGracePeriod { period })
     }
