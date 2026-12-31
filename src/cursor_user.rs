@@ -250,7 +250,9 @@ impl CursorUserGroup {
     pub fn output_pos_changed(&self, output: &Rc<OutputNode>) {
         let (x, y) = self.output_center(output);
         for user in self.users.lock().values() {
-            if user.output.get().id == output.id {
+            if user.output.get().id == output.id
+                && user.output_pos.get() != output.node_state[LiveTL].pos.get()
+            {
                 user.output_pos.set(output.node_state[LiveTL].pos.get());
                 user.set_position(x, y);
             }
